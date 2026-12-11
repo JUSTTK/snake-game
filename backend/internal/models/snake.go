@@ -33,6 +33,7 @@ type Snake struct {
 	ShieldTimer int       `json:"shield_timer"`
 	Slowed      bool      `json:"slowed"`
 	SlowTimer   int       `json:"slow_timer"`
+	targetLen   int
 }
 
 // ParseDirection validates a direction string sent by a client. Unknown values
@@ -48,15 +49,17 @@ func ParseDirection(s string) (Direction, bool) {
 }
 
 func NewSnake(playerID, name string, startPos Point) *Snake {
+	body := []Point{startPos, {X: startPos.X - 1, Y: startPos.Y}, {X: startPos.X - 2, Y: startPos.Y}}
 	return &Snake{
 		ID:        uuid.New().String(),
 		PlayerID:  playerID,
 		Name:      name,
-		Body:      []Point{startPos, {X: startPos.X - 1, Y: startPos.Y}, {X: startPos.X - 2, Y: startPos.Y}},
+		Body:      body,
 		Direction: Right,
 		Alive:     true,
-		Color:     "#4ade80",
+		Color:     "#00f5a0",
 		Score:     0,
+		targetLen: len(body),
 	}
 }
 
@@ -68,9 +71,23 @@ func NewSnakeWithBody(playerID, name string, body []Point, direction Direction) 
 		Body:      body,
 		Direction: direction,
 		Alive:     true,
-		Color:     "#4ade80",
+		Color:     "#00f5a0",
 		Score:     0,
+		targetLen: len(body),
 	}
+}
+
+// Reset restores the snake to a fresh round state, clearing score and active effects.
+func (s *Snake) Reset(body []Point, direction Direction) {
+	s.Body = body
+	s.Direction = direction
+	s.Alive = true
+	s.Score = 0
+	s.Shielded = false
+	s.ShieldTimer = 0
+	s.Slowed = false
+	s.SlowTimer = 0
+	s.targetLen = len(body)
 }
 
 func (s *Snake) Move() {
@@ -93,8 +110,12 @@ func (s *Snake) Move() {
 		newHead.X++
 	}
 
+	if s.targetLen <= 0 {
+		s.targetLen = len(s.Body)
+	}
+
 	s.Body = append([]Point{newHead}, s.Body...)
-	if len(s.Body) > s.Score/10+3 {
+	if len(s.Body) > s.targetLen {
 		s.Body = s.Body[:len(s.Body)-1]
 	}
 
@@ -102,12 +123,33 @@ func (s *Snake) Move() {
 }
 
 func (s *Snake) ChangeDirection(newDirection Direction) {
-	if (s.Direction == Up && newDirection != Down) ||
+	if !((s.Direction == Up && newDirection != Down) ||
 		(s.Direction == Down && newDirection != Up) ||
 		(s.Direction == Left && newDirection != Right) ||
-		(s.Direction == Right && newDirection != Left) {
-		s.Direction = newDirection
+		(s.Direction == Right && newDirection != Left)) {
+		return
 	}
+
+	// Prevent double-turn 180-degree suicide within a single tick:
+	// reject any heading that steps directly back onto the neck segment.
+	if len(s.Body) >= 2 {
+		next := s.Body[0]
+		switch newDirection {
+		case Up:
+			next.Y--
+		case Down:
+			next.Y++
+		case Left:
+			next.X--
+		case Right:
+			next.X++
+		}
+		if next == s.Body[1] {
+			return
+		}
+	}
+
+	s.Direction = newDirection
 }
 
 func (s *Snake) CheckSelfCollision() bool {
@@ -125,22 +167,33 @@ func (s *Snake) CheckSelfCollision() bool {
 
 func (s *Snake) Grow() {
 	s.Score += 10
+	if s.targetLen <= 0 {
+		s.targetLen = len(s.Body)
+	}
+	s.targetLen++
 }
 
 func (s *Snake) GrowWithFood(foodType FoodType) {
+	if s.targetLen <= 0 {
+		s.targetLen = len(s.Body)
+	}
 	switch foodType {
 	case NormalFood:
 		s.Score += 10
+		s.targetLen++
 	case SpecialFood:
 		s.Score += 50
+		s.targetLen++
 	case SlowFood:
 		s.Score += 20
 		s.Slowed = true
 		s.SlowTimer = 30
+		s.targetLen++
 	case ShieldFood:
 		s.Score += 30
 		s.Shielded = true
 		s.ShieldTimer = 40
+		s.targetLen++
 	case ShrinkFood:
 		s.Score += 20
 		s.Shrink()
@@ -160,6 +213,7 @@ func (s *Snake) Shrink() {
 			s.Body = s.Body[:len(s.Body)-removeCount]
 		}
 	}
+	s.targetLen = len(s.Body)
 }
 
 func (s *Snake) TickEffects() {

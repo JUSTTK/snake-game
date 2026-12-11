@@ -314,3 +314,42 @@ func TestParseDirection(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSnake_ChangeDirection_PreventsDoubleTurnSuicide(t *testing.T) {
+	// Snake moving RIGHT: head=(10,10), neck=(9,10)
+	snake := NewSnake("p1", "Player 1", Point{X: 10, Y: 10})
+
+	// Rapid UP then LEFT within the same tick must NOT reverse into neck (9,10)
+	snake.ChangeDirection(Up)
+	if snake.Direction != Up {
+		t.Fatalf("expected UP, got %s", snake.Direction)
+	}
+	snake.ChangeDirection(Left)
+	if snake.Direction != Up {
+		t.Fatalf("expected double-turn LEFT into neck to be rejected, got %s", snake.Direction)
+	}
+}
+
+func TestSnake_ShrinkFood_DoesNotRegrowOnMove(t *testing.T) {
+	body := []Point{
+		{X: 10, Y: 10}, {X: 9, Y: 10}, {X: 8, Y: 10},
+		{X: 7, Y: 10}, {X: 6, Y: 10}, {X: 5, Y: 10},
+	}
+	snake := NewSnakeWithBody("p1", "Player 1", body, Right)
+	snake.Score = 30
+
+	snake.GrowWithFood(ShrinkFood)
+	shrunkLen := len(snake.Body)
+	if shrunkLen != 4 {
+		t.Fatalf("expected shrunk length 4, got %d", shrunkLen)
+	}
+
+	// Moving several ticks must keep the snake at its shrunk length rather than regrowing to Score/10+3.
+	for i := 0; i < 4; i++ {
+		snake.Move()
+	}
+	if len(snake.Body) != shrunkLen {
+		t.Errorf("expected snake to stay at shrunk length %d after moves, got %d", shrunkLen, len(snake.Body))
+	}
+}

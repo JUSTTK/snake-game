@@ -11,6 +11,7 @@ import (
 	"snake-game/internal/config"
 	"snake-game/internal/handlers"
 	"snake-game/internal/services"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,9 +33,14 @@ func setupFrontendRoutes(r *gin.Engine) {
 		return
 	}
 
+	r.Static("/assets", filepath.Join(distPath, "assets"))
 	r.Static("/static", distPath)
 	r.StaticFile("/", indexPath)
 	r.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "endpoint not found"})
+			return
+		}
 		c.File(indexPath)
 	})
 }

@@ -18,8 +18,10 @@ export interface Snake {
   score?: number;
   shielded?: boolean;
   shieldTimer?: number;
+  shield_timer?: number;
   slowed?: boolean;
   slowTimer?: number;
+  slow_timer?: number;
 }
 
 export interface Food {
@@ -35,6 +37,7 @@ export interface Room {
   players: Snake[];
   foods: Food[];
   map_size: Point;
+  tick_interval?: number;
   created_at: string;
   updated_at: string;
 }

@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { SinglePlayerControlPanel } from './Common/SinglePlayerControlPanel';
 import { SinglePlayerScoreBoard } from './Common/SinglePlayerScoreBoard';
 import { CameraModeSelector } from './Game/CameraModeSelector';
@@ -34,7 +35,7 @@ const SLOW_DURATION = 25;
 const createInitialSnake = (): Snake => ({
   body: [{ x: 10, y: 10 }],
   direction: 'RIGHT',
-  color: '#10b981',
+  color: '#00f5a0',
   score: 0,
   alive: true,
   name: '玩家',
@@ -97,6 +98,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   height = 20,
   cellSize = 1.2,
 }) => {
+  const navigate = useNavigate();
   const [gameState, setGameState] = useState<SinglePlayerGameState>('idle');
   const [score, setScore] = useState(0);
   const [highScore, setHighScore] = useState(0);
@@ -109,6 +111,10 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const scoreRef = useRef(0);
   const highScoreRef = useRef(0);
   const [food, setFood] = useState<Food>({
+    pos: { x: 15, y: 10 },
+    type: 'NORMAL',
+  });
+  const foodRef = useRef<Food>({
     pos: { x: 15, y: 10 },
     type: 'NORMAL',
   });
@@ -210,7 +216,8 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
         break;
     }
 
-    const willGrow = head.x === food.pos.x && head.y === food.pos.y;
+    const currentFood = foodRef.current;
+    const willGrow = head.x === currentFood.pos.x && head.y === currentFood.pos.y;
     const collisionSegments = willGrow ? prevSnake.body : prevSnake.body.slice(0, -1);
 
     const outOfBounds = head.x < 0 || head.x >= width || head.y < 0 || head.y >= height;
@@ -249,10 +256,10 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     };
 
     if (willGrow) {
-      const isSpecial = food.type !== 'NORMAL';
+      const isSpecial = currentFood.type !== 'NORMAL';
       soundManager.play(isSpecial ? 'eat_special' : 'eat_normal');
 
-      const config = FOOD_CONFIG[food.type];
+      const config = FOOD_CONFIG[currentFood.type];
       const nextScore = scoreRef.current + config.score;
       scoreRef.current = nextScore;
       setScore(nextScore);
@@ -265,7 +272,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       const achState = useSettingsStore.getState().achievementState;
       const foodUpdate: Record<string, number> = { totalFoodEaten: achState.totalFoodEaten + 1 };
 
-      switch (food.type) {
+      switch (currentFood.type) {
         case 'SHIELD':
           nextSnake.shielded = true;
           nextSnake.shieldTimer = SHIELD_DURATION;
@@ -299,7 +306,9 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
         updateAchievementState({ longestSnake: newBodyLen });
       }
 
-      setFood(generateFood(nextBody, nextSnake.body.length));
+      const nextFood = generateFood(nextBody, nextSnake.body.length);
+      foodRef.current = nextFood;
+      setFood(nextFood);
     } else {
       soundManager.playMoveTick();
       nextSnake.body.pop();
@@ -320,21 +329,20 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
 
     snakeRef.current = nextSnake;
     setSnake(nextSnake);
-  }, [food.pos.x, food.pos.y, food.type, generateFood, height, width, updateAchievementState]);
+  }, [generateFood, height, width, updateAchievementState]);
 
   const startGame = useCallback(() => {
     const initialSnake = createInitialSnake();
+    const initialFood: Food = { pos: { x: 15, y: 10 }, type: 'NORMAL' };
     snakeRef.current = initialSnake;
+    foodRef.current = initialFood;
     scoreRef.current = 0;
     setGameState('playing');
     setScore(0);
     setSnake(initialSnake);
     directionRef.current = 'RIGHT';
     queuedDirectionRef.current = 'RIGHT';
-    setFood({
-      pos: { x: 15, y: 10 },
-      type: 'NORMAL',
-    });
+    setFood(initialFood);
     soundManager.play('game_start');
   }, []);
 
@@ -439,43 +447,138 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     localStorage.setItem('snakeHighScore', highScore.toString());
   }, [highScore]);
 
-  const room = createBoardRoom(width, height, { ...snake, score }, food);
+  const room = useMemo(
+    () => createBoardRoom(width, height, { ...snake, score }, food),
+    [width, height, snake, score, food]
+  );
+
+  const viewportOverlay =
+    gameState !== 'playing' ? (
+      <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-slate-950/45 backdrop-blur-[3px]">
+        <div className="cyber-panel hud-brackets pointer-events-auto mx-4 w-full max-w-sm rounded-2xl p-6 text-center">
+          {gameState === 'idle' && (
+            <>
+              <p className="font-mono-tech text-[11px] uppercase tracking-[0.28em] text-cyan-400">
+                SYSTEM READY
+              </p>
+              <h3 className="font-display text-glow-cyan mt-1 text-2xl font-bold text-white">
+                全息竞技场就绪
+              </h3>
+              <p className="mt-2 text-xs text-slate-300">
+                使用 WASD 或方向键操控赛博机甲蛇吞噬能量核心，按空格键随时暂停。
+              </p>
+              <button
+                type="button"
+                onClick={startGame}
+                className="cyber-btn-primary mt-5 w-full rounded-xl py-3 text-sm font-bold tracking-wider"
+              >
+                启动引擎 · 开始作战
+              </button>
+            </>
+          )}
+
+          {gameState === 'paused' && (
+            <>
+              <p className="font-mono-tech text-[11px] uppercase tracking-[0.28em] text-amber-400">
+                SYSTEM PAUSED
+              </p>
+              <h3 className="font-display mt-1 text-2xl font-bold text-white">作战已暂停</h3>
+              <div className="mt-5 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={pauseGame}
+                  className="cyber-btn-primary flex-1 rounded-xl py-2.5 text-sm font-bold"
+                >
+                  继续作战
+                </button>
+                <button
+                  type="button"
+                  onClick={restartGame}
+                  className="cyber-btn-ghost flex-1 rounded-xl py-2.5 text-sm font-semibold"
+                >
+                  重新开始
+                </button>
+              </div>
+            </>
+          )}
+
+          {gameState === 'gameOver' && (
+            <>
+              <p className="font-mono-tech text-[11px] uppercase tracking-[0.28em] text-rose-400">
+                SIGNAL TERMINATED
+              </p>
+              <h3 className="font-display mt-1 text-2xl font-bold text-white">本局结束</h3>
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 py-2.5">
+                  <p className="text-[11px] text-slate-300">最终得分</p>
+                  <p className="font-mono-tech text-xl font-bold text-emerald-300">{score}</p>
+                </div>
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 py-2.5">
+                  <p className="text-[11px] text-slate-300">历史最高</p>
+                  <p className="font-mono-tech text-xl font-bold text-amber-300">{highScore}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={restartGame}
+                className="cyber-btn-primary mt-5 w-full rounded-xl py-3 text-sm font-bold tracking-wider"
+              >
+                重新部署 · 再来一局
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    ) : null;
 
   return (
-    <div className="min-h-screen px-4 py-4 sm:px-6" style={{ backgroundColor: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
+    <div className="cyber-bg min-h-screen px-3 py-3 sm:px-5 sm:py-4" style={{ color: 'var(--text-primary)' }}>
       <SettingsPanel />
       <AchievementsPanel />
       <AchievementNotification />
 
-      <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-6">
-        <header className="rounded-3xl border px-6 py-5 shadow-xl" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-primary)', boxShadow: `0 10px 30px var(--shadow-color)` }}>
-          <div className="flex items-center justify-between">
-            <div className="flex-1" />
-            <div className="text-center">
-              <h1 className="text-3xl font-bold sm:text-4xl" style={{ color: 'var(--text-primary)' }}>
-                贪吃蛇 3D 单机版
-              </h1>
-              <p className="mt-2 text-sm sm:text-base" style={{ color: 'var(--text-muted)' }}>
-                三个跟随视角加全地图总览，支持紧跟模式和舒适模式切换
-              </p>
+      <div className="mx-auto flex w-full max-w-[1840px] flex-col gap-4">
+        {/* Compact Tactical Top Bar */}
+        <header className="cyber-panel rounded-2xl px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="cyber-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold"
+              >
+                ← 大厅
+              </button>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="font-display text-glow-cyan bg-gradient-to-r from-emerald-300 to-cyan-300 bg-clip-text text-lg font-extrabold tracking-wider text-transparent sm:text-xl">
+                    NEON SNAKE 3D
+                  </h1>
+                  <span className="font-mono-tech hidden rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold tracking-widest text-emerald-300 sm:inline-block">
+                    SOLO ARENA
+                  </span>
+                </div>
+                <p className="hidden text-xs md:block" style={{ color: 'var(--text-muted)' }}>
+                  全息三视角机甲竞技场 · 支持紧跟/舒适双镜头与实时雷达
+                </p>
+              </div>
             </div>
-            <div className="flex flex-1 items-center justify-end gap-2">
+
+            <div className="flex items-center gap-2">
               {showFps && (
-                <span className="rounded-lg px-2 py-1 text-xs font-mono" style={{ backgroundColor: 'var(--bg-input)', color: 'var(--accent-primary)' }}>
+                <span className="font-mono-tech rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-300">
                   {fps} FPS
                 </span>
               )}
               <button
                 onClick={() => setAchievementsPanelOpen(true)}
-                className="rounded-xl border px-3 py-2 text-sm font-medium transition-all hover:opacity-80"
-                style={{ borderColor: 'var(--border-primary)', backgroundColor: 'var(--bg-input)', color: 'var(--text-secondary)' }}
+                className="cyber-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold sm:text-sm"
               >
                 🏆 成就
               </button>
               <button
                 onClick={() => setSettingsPanelOpen(true)}
-                className="rounded-xl border px-3 py-2 text-sm font-medium transition-all hover:opacity-80"
-                style={{ borderColor: 'var(--border-primary)', backgroundColor: 'var(--bg-input)', color: 'var(--text-secondary)' }}
+                className="cyber-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold sm:text-sm"
               >
                 ⚙️ 设置
               </button>
@@ -483,7 +586,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
           </div>
         </header>
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
           <MultiViewBoard
             room={room}
             cellSize={cellSize}
@@ -491,23 +594,29 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
             cameraMode={cameraMode}
             onSelectView={setViewMode}
             focusSnakeId={snake.id}
+            overlay={viewportOverlay}
           />
 
-          <aside className="flex flex-col gap-5 rounded-3xl border p-5 shadow-xl" style={{ backgroundColor: 'var(--bg-card)', borderColor: 'var(--border-primary)', boxShadow: `0 10px 30px var(--shadow-color)` }}>
+          <aside className="cyber-panel hud-brackets flex flex-col gap-3.5 rounded-2xl p-4">
             <SinglePlayerScoreBoard score={score} highScore={highScore} />
 
-            {snake.shielded && (
-              <div className="rounded-xl border px-3 py-2 text-sm font-medium" style={{ borderColor: 'var(--accent-yellow)', backgroundColor: 'rgba(251, 191, 36, 0.1)', color: 'var(--accent-yellow)' }}>
-                🛡️ 护盾生效中 ({snake.shieldTimer}步)
-              </div>
-            )}
-            {snake.slowed && (
-              <div className="rounded-xl border px-3 py-2 text-sm font-medium" style={{ borderColor: 'var(--accent-blue)', backgroundColor: 'rgba(56, 189, 248, 0.1)', color: 'var(--accent-blue)' }}>
-                🐌 减速中 ({snake.slowTimer}步)
+            {(snake.shielded || snake.slowed) && (
+              <div className="flex flex-col gap-2">
+                {snake.shielded && (
+                  <div className="font-mono-tech flex items-center justify-between rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-300">
+                    <span>🛡️ AEGIS 护盾生效</span>
+                    <span>{snake.shieldTimer} STEP</span>
+                  </div>
+                )}
+                {snake.slowed && (
+                  <div className="font-mono-tech flex items-center justify-between rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-300">
+                    <span>❄️ CRYO 减速力场</span>
+                    <span>{snake.slowTimer} STEP</span>
+                  </div>
+                )}
               </div>
             )}
 
-            <CameraModeSelector cameraMode={cameraMode} onChange={setCameraMode} />
             <SinglePlayerControlPanel
               gameState={gameState}
               onStart={startGame}
@@ -515,16 +624,38 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
               onRestart={restartGame}
             />
 
+            <CameraModeSelector cameraMode={cameraMode} onChange={setCameraMode} />
+
             <GuidePanel />
 
-            <div className="rounded-2xl border p-4 text-sm" style={{ borderColor: 'var(--border-primary)', backgroundColor: 'var(--bg-input)' }}>
-              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>食物效果说明</p>
-              <div className="mt-2 space-y-1.5">
-                <p style={{ color: 'var(--text-secondary)' }}><span className="text-rose-400">●</span> 普通食物 — 增长蛇身 +1分</p>
-                <p style={{ color: 'var(--text-secondary)' }}><span className="text-yellow-400">◆</span> 特殊食物 — 增长蛇身 +5分</p>
-                <p style={{ color: 'var(--text-secondary)' }}><span className="text-sky-400">⬡</span> 减速食物 — 临时减速 +2分</p>
-                <p style={{ color: 'var(--text-secondary)' }}><span className="text-amber-400">⬠</span> 护盾食物 — 免死一次 +3分</p>
-                <p style={{ color: 'var(--text-secondary)' }}><span className="text-red-400">▲</span> 缩短食物 — 缩短蛇身 +2分</p>
+            <div className="cyber-subcard rounded-2xl p-3.5 text-xs">
+              <div className="mb-2 flex items-center justify-between">
+                <p className="font-bold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
+                  能量核心图鉴
+                </p>
+                <span className="font-mono-tech text-[10px] text-cyan-400/80">CORES</span>
+              </div>
+              <div className="space-y-1.5">
+                <p className="flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                  <span><span className="text-rose-400">●</span> 等离子核心</span>
+                  <span className="font-mono-tech text-rose-300">+1 分</span>
+                </p>
+                <p className="flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                  <span><span className="text-amber-300">◆</span> 量子超晶</span>
+                  <span className="font-mono-tech text-amber-300">+5 分</span>
+                </p>
+                <p className="flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                  <span><span className="text-sky-400">⬡</span> 低温减速核</span>
+                  <span className="font-mono-tech text-sky-300">减速 +2</span>
+                </p>
+                <p className="flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                  <span><span className="text-amber-400">⬠</span> 宙斯盾矩阵</span>
+                  <span className="font-mono-tech text-amber-300">免死 +3</span>
+                </p>
+                <p className="flex items-center justify-between" style={{ color: 'var(--text-secondary)' }}>
+                  <span><span className="text-purple-400">▲</span> 奇点坍缩核</span>
+                  <span className="font-mono-tech text-purple-300">缩短 +2</span>
+                </p>
               </div>
             </div>
           </aside>

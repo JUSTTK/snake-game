@@ -364,12 +364,15 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 	msg := WebSocketMessage{
 		Type: "GAME_STATE",
 		Data: gin.H{
-			"room_id":      room.ID,
-			"game_state":   room.GameState,
-			"players":      room.Players,
-			"foods":        room.Foods,
-			"map_size":     room.MapSize,
-			"player_count": len(room.Players),
+			"id":            room.ID,
+			"room_id":       room.ID,
+			"name":          room.Name,
+			"game_state":    room.GameState,
+			"players":       room.Players,
+			"foods":         room.Foods,
+			"map_size":      room.MapSize,
+			"player_count":  len(room.Players),
+			"tick_interval": h.gameService.GetUpdateInterval(),
 		},
 	}
 

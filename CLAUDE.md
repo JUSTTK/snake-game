@@ -57,18 +57,19 @@ docker-compose up --build -d           # Full stack: frontend on :80, backend on
 ### Frontend (`frontend/src/`)
 
 - **Routing (React Router):** `/` → mode selection, `/single-player` → `SinglePlayerGame`, `/multiplayer` → login form, `/game` → `GameUI` (multiplayer board). All routes are lazy-loaded.
-- **Single-player:** `SinglePlayerGame.tsx` — self-contained game loop using `setInterval`, no backend. Manages snake, food, score, high score, achievements, and all 5 food types locally.
-- **Multiplayer:** `store/gameStore.ts` (Zustand) connects via `services/api.ts` (WebSocket wrapper with auto-reconnect, heartbeat/ping-pong, exponential backoff up to 5 attempts). `GameUI.tsx` renders the 3D board and control panel.
-- **3D rendering:** `ThreeJSGameBoard.tsx` is the main Canvas component. `ThreeJSSnake.tsx` renders snakes with rounded boxes, eyes, and glow. `ThreeJSFood.tsx` renders food items with distinct geometries per type. `ThreeJSFloor.tsx` renders the grid floor. `CameraController.tsx` provides 3 view modes (isometric/top/perspective) with 2 camera modes (tight/comfort), using smooth lerp-based following. `DynamicLighting.tsx` handles scene lighting.
+- **Single-player:** `SinglePlayerGame.tsx` — self-contained game loop using `setInterval` (with `snakeRef`/`foodRef`/`scoreRef` mirrors so `setInterval` never tears down on food collection), no backend. Manages snake, food, score, high score, achievements, and all 5 food types locally.
+- **Multiplayer:** `store/gameStore.ts` (Zustand) connects via `services/api.ts` (WebSocket wrapper with auto-reconnect, heartbeat/ping-pong, exponential backoff up to 5 attempts). `GameUI.tsx` renders the 3D board, live shield/slow buff badges, and control panel.
+- **3D rendering:** `MultiViewBoard.tsx` renders a **single dedicated WebGL `<Canvas>`** (`ThreeJSGameBoard.tsx`) paired with a zero-WebGL 2D SVG `TacticalRadar.tsx` and instant camera-preset cards (eliminating 4-canvas GPU contention). `ThreeJSSnake.tsx` renders cyber-mecha snakes with 60 FPS continuous visual interpolation synced to `room.tick_interval`. `ThreeJSFood.tsx` renders 5 sci-fi energy core artifacts with ground projection rings. `ThreeJSFloor.tsx` renders a single-draw GLSL holographic stadium deck, forcefield walls, mid-wall gates, and 4 corner reactor towers. `CyberArenaEnvironment.tsx` renders an `InstancedMesh` cyberpunk skyline, orbital rings, bridges, and rising data streams. `CameraController.tsx` provides 3 view modes (isometric/top/perspective) with 2 camera modes (tight/comfort). `DynamicLighting.tsx` provides procedural `<Environment>`/`<Lightformer>` reflections and leak-free 3-point lighting.
 - **State:** `store/gameStore.ts` — multiplayer WebSocket state. `store/settingsStore.ts` — theme, key bindings, graphics quality, sound/music, achievements (persisted to localStorage).
 - **Sound:** `services/soundManager.ts` — Web Audio API with 8-bit WAV samples (eat, game over, start) and synthesized background music.
 - **Types:** `types/game.ts` — shared TypeScript types matching Go model JSON shapes.
 
 ### Key Design Decisions
 
-- **Multiplayer movement:** Each keypress sends a `MOVE` message that changes direction only; the server game loop advances all snakes each tick (150ms). This differs from single-player where the snake auto-advances locally.
-- **Food system:** 5 types (NORMAL, SPECIAL, SLOW, SHIELD, SHRINK) with weighted spawn probabilities gated by snake length. Both frontend single-player and backend game service implement identical food-spawning logic.
-- **Collision:** Snakes die on wall hit, self-collision, or head-to-head collision with another snake. Shield food provides one-time death immunity. The game ends when ≤1 player remains alive.
+- **Multiplayer movement & rules:** Each keypress sends a `MOVE` message that changes direction only; `ChangeDirection` rejects any heading that steps directly onto `Body[1]` (preventing within-tick double-turn 180° suicide). The server game loop advances all snakes each tick (150ms) and broadcasts `GAME_STATE` with `id`, `name`, and `tick_interval` for frontend 60 FPS interpolation. `Snake` tracks an explicit `targetLen` so `ShrinkFood` does not regrow on subsequent moves, `RestartGame` clears active shield/slow buffs via `Snake.Reset`, and `AddPlayerToRoom` reuses freed color/spawn slots.
+- **Food system:** 5 types (NORMAL, SPECIAL, SLOW, SHIELD, SHRINK) with weighted spawn probabilities gated by snake length. Both frontend single-player and backend game service implement identical food-spawning logic; backend immediately replenishes food if `len(room.Foods) == 0`.
+- **Collision:** Snakes die on wall hit, self-collision, head-to-head collision, or same-tick head-swap pass-through. Shield food provides one-time death immunity. The game ends when ≤1 player remains alive.
+- **Static hosting:** `cmd/server/main.go` serves Vite's `/assets` and `/static` bundles when `frontend/dist/` is present, and returns `404 JSON` for unknown `/api/*` paths.
 - **WebSocket reconnect:** Exponential backoff (1s base, up to 5 attempts). Heartbeat PING every 30s with 35s timeout. Supports both text and Blob message frames.
 - **Camera:** 3 view modes × 2 camera modes = 6 configurations. Camera uses exponential smoothing (lerp) each frame with different damping factors per mode. The camera anticipates movement direction and adjusts FOV based on snake length.
 - **Vite proxy:** Dev server proxies `/api` → `http://localhost:8081` and `/ws` → `ws://localhost:8081`. Production uses `VITE_WS_URL` env var for WebSocket URL resolution.
@@ -82,11 +83,13 @@ docker-compose up --build -d           # Full stack: frontend on :80, backend on
 ### Enhanced 3D Effects (`frontend/src/components/Game/`)
 
 Several advanced visual components augment the base 3D rendering:
-- **`ParticleEffect.tsx`** — particle bursts on food collection, turning, and death, using Three.js Points with physics-based movement.
-- **`SnakeTrail.tsx`** — motion trail/ghost segments behind each snake with configurable length and glow.
-- **`DynamicLighting.tsx`** — adaptive ambient + directional lighting that follows the snake head, with breathing ambient light and snake-length-based intensity.
-- **`Audio3D.tsx`** — spatial audio positioned in 3D space (SpatialAudio for localized sounds, AmbientAudio3D for environmental background).
-- **`ThreeJSGameBoardEnhanced.tsx`** — integrates all above effects into a single board variant.
+- **`CyberArenaEnvironment.tsx`** — `InstancedMesh` cyberpunk skyline (96 skyscrapers + neon crowns), dual rotating orbital rings, under-deck anti-gravity reactor, cyber-bridges, sky-banners, and rising neon data streams.
+- **`TacticalRadar.tsx`** — zero-WebGL 2D SVG cyber tactical minimap displaying live snake paths, food blips, and grid coordinates.
+- **`ParticleEffect.tsx`** — additive spark bursts + expanding floor holographic shockwave rings automatically triggered on food collection and impact.
+- **`SnakeTrail.tsx`** — fixed-pool, leak-free Tron-style neon floor afterimage (`SnakeTrail`) and under-body glow (`SnakeGlowTrail`).
+- **`DynamicLighting.tsx`** — procedural `<Environment>`/`<Lightformer>` studio neon reflections + leak-free adaptive 3-point lighting that follows the focus snake.
+- **`Audio3D.tsx`** — standalone spatial audio utility (removed from `ThreeJSGameBoard` hot path to avoid per-tick `AudioContext` creation stalls; `soundManager` handles all game audio).
+- **`ThreeJSGameBoardEnhanced.tsx`** — alternate enhanced board variant.
 
 ### Batch Scripts (Windows)
 

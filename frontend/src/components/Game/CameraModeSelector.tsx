@@ -11,26 +11,36 @@ export const CameraModeSelector: React.FC<CameraModeSelectorProps> = ({
   onChange,
 }) => {
   return (
-    <div className="rounded-2xl border p-4" style={{ borderColor: 'var(--border-primary)', backgroundColor: 'var(--bg-input)' }}>
-      <p className="mb-3 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>镜头模式</p>
-      <div className="grid grid-cols-2 gap-2">
-        {(['tight', 'comfort'] as CameraMode[]).map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            onClick={() => onChange(mode)}
-            className="rounded-xl px-3 py-2 text-sm font-medium transition-all"
-            style={{
-              backgroundColor: cameraMode === mode ? 'var(--accent-cyan)' : 'var(--bg-card)',
-              color: cameraMode === mode ? 'var(--bg-primary)' : 'var(--text-secondary)',
-            }}
-          >
-            {CAMERA_MODE_LABELS[mode]}
-          </button>
-        ))}
+    <div className="cyber-subcard rounded-2xl p-3.5">
+      <div className="mb-2.5 flex items-center justify-between">
+        <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
+          镜头追踪模式
+        </p>
+        <span className="font-mono-tech text-[10px] uppercase tracking-widest text-cyan-400/80">
+          OPTICS
+        </span>
       </div>
-      <p className="mt-3 text-xs" style={{ color: 'var(--text-muted)' }}>
-        紧跟模式更贴近蛇头，舒适模式移动更柔和、眩晕感更低。
+      <div className="grid grid-cols-2 gap-2">
+        {(['tight', 'comfort'] as CameraMode[]).map((mode) => {
+          const active = cameraMode === mode;
+          return (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => onChange(mode)}
+              className={`rounded-xl px-3 py-2 text-xs font-bold transition-all ${
+                active
+                  ? 'cyber-btn-primary'
+                  : 'cyber-btn-ghost opacity-80 hover:opacity-100'
+              }`}
+            >
+              {CAMERA_MODE_LABELS[mode]}
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2.5 text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+        紧跟模式响应更快，舒适模式平滑阻尼更低眩晕。
       </p>
     </div>
   );

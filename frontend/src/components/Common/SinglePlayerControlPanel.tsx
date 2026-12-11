@@ -14,59 +14,78 @@ export const SinglePlayerControlPanel: React.FC<SinglePlayerControlPanelProps> =
   onPause,
   onRestart,
 }) => {
-  const getStatusText = () => {
-    switch (gameState) {
-      case 'idle':
-        return '准备开始';
-      case 'playing':
-        return '进行中';
-      case 'paused':
-        return '已暂停';
-      case 'gameOver':
-        return '游戏结束';
-      default:
-        return '未知状态';
-    }
+  const statusMap = {
+    idle: { label: '待机就绪', color: 'var(--accent-cyan)' },
+    playing: { label: '作战中', color: 'var(--accent-primary)' },
+    paused: { label: '已暂停', color: 'var(--accent-yellow)' },
+    gameOver: { label: '信号中断', color: 'var(--accent-red)' },
   };
 
+  const currentStatus = statusMap[gameState] ?? { label: '未知状态', color: 'var(--text-muted)' };
+
   return (
-    <div className="flex flex-col space-y-4">
-      <div className="text-center">
-        <p style={{ color: 'var(--text-secondary)' }}>
-          当前状态：<span className="font-bold" style={{ color: 'var(--accent-primary)' }}>{getStatusText()}</span>
-        </p>
+    <div className="cyber-subcard flex flex-col gap-3 rounded-2xl p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+          当前状态
+        </span>
+        <span
+          className="font-mono-tech flex items-center gap-1.5 text-xs font-bold"
+          style={{ color: currentStatus.color }}
+        >
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{
+              backgroundColor: currentStatus.color,
+              boxShadow: `0 0 8px ${currentStatus.color}`,
+            }}
+          />
+          {currentStatus.label}
+        </span>
       </div>
 
-      <div className="flex flex-col space-y-3">
+      <div className="flex flex-col gap-2">
         {gameState === 'idle' && (
           <Button onClick={onStart} size="md" className="w-full">
-            开始游戏
+            启动引擎 · 开始游戏
           </Button>
         )}
 
         {gameState === 'playing' && (
           <Button onClick={onPause} size="md" className="w-full">
-            暂停游戏
+            暂停作战
           </Button>
         )}
 
         {gameState === 'paused' && (
           <Button onClick={onPause} size="md" className="w-full">
-            继续游戏
+            恢复作战
           </Button>
         )}
 
         {(gameState === 'gameOver' || gameState === 'playing' || gameState === 'paused') && (
           <Button onClick={onRestart} variant="secondary" size="md" className="w-full">
-            重新开始
+            重新部署
           </Button>
         )}
       </div>
 
-      <div className="mt-4 text-sm" style={{ color: 'var(--text-muted)' }}>
-        <p>操作说明</p>
-        <p>方向键或 WASD 控制移动</p>
-        <p>空格键暂停或继续</p>
+      <div
+        className="flex flex-wrap items-center justify-between gap-1 border-t pt-2.5 text-[11px]"
+        style={{ borderColor: 'var(--border-primary)', color: 'var(--text-muted)' }}
+      >
+        <span>
+          <kbd className="font-mono-tech rounded border border-slate-600/60 bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-cyan-300">
+            WASD / ↑↓←→
+          </kbd>{' '}
+          转向
+        </span>
+        <span>
+          <kbd className="font-mono-tech rounded border border-slate-600/60 bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-cyan-300">
+            SPACE
+          </kbd>{' '}
+          暂停
+        </span>
       </div>
     </div>
   );

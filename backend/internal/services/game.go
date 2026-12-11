@@ -52,6 +52,10 @@ func (gs *GameService) SetStateUpdateCallback(callback func(roomID string)) {
 	gs.stateUpdateCallback = callback
 }
 
+func (gs *GameService) GetUpdateInterval() int {
+	return gs.config.UpdateInterval
+}
+
 func (gs *GameService) stopGameLoop(roomID string) {
 	gs.loopMutex.Lock()
 	defer gs.loopMutex.Unlock()
@@ -154,11 +158,24 @@ func (gs *GameService) AddPlayerToRoom(roomID, playerID, playerName string) (*mo
 	// first also frees its color index for reuse.
 	room.RemovePlayer(playerID)
 
-	playerIndex := len(room.Players)
-	startPos, direction := gs.findStartPosition(playerIndex)
+	// Pick the first unused color/spawn slot so a player leaving and another
+	// joining never collides with an existing player's color or spawn point.
+	usedColors := make(map[string]bool, len(room.Players))
+	for _, p := range room.Players {
+		usedColors[p.Color] = true
+	}
+	slotIndex := len(room.Players)
+	for i, c := range playerColors {
+		if !usedColors[c] {
+			slotIndex = i
+			break
+		}
+	}
+
+	startPos, direction := gs.findStartPosition(slotIndex)
 	body := gs.buildInitialBody(startPos, direction)
 	snake := models.NewSnakeWithBody(playerID, playerName, body, direction)
-	snake.Color = playerColors[playerIndex%len(playerColors)]
+	snake.Color = playerColors[slotIndex%len(playerColors)]
 
 	if room.AddPlayer(snake, gs.config.MaxPlayers) {
 		return snake, true
@@ -369,10 +386,7 @@ func (gs *GameService) RestartGame(roomID string) bool {
 
 	for i, snake := range room.Players {
 		startPos, direction := gs.findStartPosition(i)
-		snake.Body = gs.buildInitialBody(startPos, direction)
-		snake.Alive = true
-		snake.Score = 0
-		snake.Direction = direction
+		snake.Reset(gs.buildInitialBody(startPos, direction), direction)
 		room.Players[i] = snake
 	}
 
@@ -427,9 +441,13 @@ func (gs *GameService) updateGameState(roomID string) bool {
 
 	gs.tickCounts[roomID]++
 	tick := gs.tickCounts[roomID]
+	prevHeads := make(map[string]models.Point, len(room.Players))
 	for _, snake := range room.Players {
 		if !snake.Alive {
 			continue
+		}
+		if len(snake.Body) > 0 {
+			prevHeads[snake.ID] = snake.Body[0]
 		}
 		// Slowed snakes move every other tick; still tick their effect timers.
 		if snake.Slowed && tick%2 == 1 {
@@ -448,8 +466,8 @@ func (gs *GameService) updateGameState(roomID string) bool {
 		snake.Move()
 	}
 
-	gs.checkCollisions(room)
-	if rand.Float32() < 0.02 {
+	gs.checkCollisionsWithPrevHeads(room, prevHeads)
+	if len(room.Foods) == 0 || rand.Float32() < 0.02 {
 		gs.generateFood(room)
 	}
 
@@ -484,11 +502,15 @@ func nextHeadOutOfBounds(snake *models.Snake, mapSize models.Point) bool {
 }
 
 func (gs *GameService) checkCollisions(room *models.Room) {
+	gs.checkCollisionsWithPrevHeads(room, nil)
+}
+
+func (gs *GameService) checkCollisionsWithPrevHeads(room *models.Room, prevHeads map[string]models.Point) {
 	// First pass: count heads and mark all non-head body segments across living snakes.
 	headCount := make(map[models.Point]int)
 	bodyPoints := make(map[models.Point]bool)
 	for _, snake := range room.Players {
-		if !snake.Alive {
+		if !snake.Alive || len(snake.Body) == 0 {
 			continue
 		}
 		headCount[snake.Body[0]]++
@@ -497,8 +519,38 @@ func (gs *GameService) checkCollisions(room *models.Room) {
 		}
 	}
 
+	// Detect head-to-head position swaps (two snakes stepping through each other
+	// on the same tick, which would otherwise miss when length == 1).
+	swapped := make(map[string]bool)
+	if len(prevHeads) >= 2 {
+		for i := 0; i < len(room.Players); i++ {
+			a := room.Players[i]
+			if !a.Alive || len(a.Body) == 0 {
+				continue
+			}
+			prevA, okA := prevHeads[a.ID]
+			if !okA {
+				continue
+			}
+			for j := i + 1; j < len(room.Players); j++ {
+				b := room.Players[j]
+				if !b.Alive || len(b.Body) == 0 {
+					continue
+				}
+				prevB, okB := prevHeads[b.ID]
+				if !okB {
+					continue
+				}
+				if a.Body[0] == prevB && b.Body[0] == prevA {
+					swapped[a.ID] = true
+					swapped[b.ID] = true
+				}
+			}
+		}
+	}
+
 	for _, snake := range room.Players {
-		if !snake.Alive {
+		if !snake.Alive || len(snake.Body) == 0 {
 			continue
 		}
 		head := snake.Body[0]
@@ -514,8 +566,8 @@ func (gs *GameService) checkCollisions(room *models.Room) {
 		collided := false
 		if snake.CheckSelfCollision() {
 			collided = true
-		} else if headCount[head] >= 2 {
-			collided = true // head-to-head: both snakes die
+		} else if headCount[head] >= 2 || swapped[snake.ID] {
+			collided = true // head-to-head or head-swap: both snakes die
 		} else if bodyPoints[head] {
 			collided = true // ran into another snake's body
 		}

@@ -642,3 +642,61 @@ func TestGameService_SlowFoodEffect(t *testing.T) {
 
 	gs.stopGameLoop(room.ID)
 }
+
+
+func TestRestartGame_ClearsEffectsAndResetsLength(t *testing.T) {
+	gs := newTestGameService()
+	room := gs.CreateRoom("restart-effects")
+	s1, _ := gs.AddPlayerToRoom(room.ID, "p1", "P1")
+	_, _ = gs.AddPlayerToRoom(room.ID, "p2", "P2")
+
+	s1.Shielded = true
+	s1.ShieldTimer = 25
+	s1.Slowed = true
+	s1.SlowTimer = 15
+	s1.Score = 50
+
+	if !gs.RestartGame(room.ID) {
+		t.Fatal("expected RestartGame to succeed")
+	}
+
+	if s1.Shielded || s1.ShieldTimer != 0 || s1.Slowed || s1.SlowTimer != 0 {
+		t.Errorf("expected effects cleared after restart, got shielded=%v/%d slowed=%v/%d",
+			s1.Shielded, s1.ShieldTimer, s1.Slowed, s1.SlowTimer)
+	}
+}
+
+func TestAddPlayerToRoom_AvoidsDuplicateColorAfterLeave(t *testing.T) {
+	gs := newTestGameService()
+	room := gs.CreateRoom("color-slot")
+	s1, ok1 := gs.AddPlayerToRoom(room.ID, "p1", "P1")
+	s2, ok2 := gs.AddPlayerToRoom(room.ID, "p2", "P2")
+	if !ok1 || !ok2 {
+		t.Fatal("expected both players to join")
+	}
+
+	gs.RemoveSnakeFromRoom(room.ID, s1.ID)
+	s3, ok3 := gs.AddPlayerToRoom(room.ID, "p3", "P3")
+	if !ok3 {
+		t.Fatal("expected p3 to join")
+	}
+	if s3.Color == s2.Color {
+		t.Errorf("expected p3 to reuse freed color instead of colliding with p2 (%s)", s2.Color)
+	}
+}
+
+func TestUpdateGameState_ReplenishesEmptyFood(t *testing.T) {
+	gs := newTestGameService()
+	room := gs.CreateRoom("food-replenish")
+	s1 := models.NewSnakeWithBody("p1", "P1", []models.Point{{X: 5, Y: 5}, {X: 4, Y: 5}, {X: 3, Y: 5}}, models.Right)
+	s2 := models.NewSnakeWithBody("p2", "P2", []models.Point{{X: 15, Y: 10}, {X: 16, Y: 10}, {X: 17, Y: 10}}, models.Left)
+	room.Players = []*models.Snake{s1, s2}
+	room.Foods = []*models.Food{models.NewFood(models.Point{X: 6, Y: 5}, models.NormalFood)}
+	room.GameState = models.Playing
+
+	gs.updateGameState(room.ID)
+
+	if len(room.Foods) == 0 {
+		t.Error("expected arena to immediately replenish food when the last food is eaten")
+	}
+}

@@ -138,13 +138,16 @@ export const CameraController: React.FC<CameraControllerProps> = ({
     cameraRef.current.position.lerp(desiredState.position, smoothing);
     cameraRef.current.up.lerp(desiredState.up, smoothing).normalize();
     lookTargetRef.current.lerp(desiredState.target, smoothing);
-    cameraRef.current.fov = THREE.MathUtils.lerp(
+    const nextFov = THREE.MathUtils.lerp(
       cameraRef.current.fov,
       desiredState.fov,
       smoothing
     );
     cameraRef.current.lookAt(lookTargetRef.current);
-    cameraRef.current.updateProjectionMatrix();
+    if (Math.abs(nextFov - cameraRef.current.fov) > 0.01) {
+      cameraRef.current.fov = nextFov;
+      cameraRef.current.updateProjectionMatrix();
+    }
   });
 
   return (

@@ -8,12 +8,18 @@
 
 ```
 frontend/src/components/Game/
-├── ThreeJSGameBoard.tsx              # 主游戏板（已更新）
-├── ThreeJSGameBoardEnhanced.tsx      # 增强版游戏板
-├── ParticleEffect.tsx                 # 粒子效果系统
-├── SnakeTrail.tsx                    # 蛇身轨迹残影
-├── DynamicLighting.tsx               # 动态光照系统
-├── Audio3D.tsx                       # 3D 空间音效系统
+├── ThreeJSGameBoard.tsx              # 主 3D 游戏画布（ACESFilmic 色调映射 + 星场/粒子）
+├── CyberArenaEnvironment.tsx         # InstancedMesh 赛博都市天际线、轨道星环与数据光流
+├── ThreeJSFloor.tsx                  # 自定义 GLSL 全息甲板、激光力场墙与四角能量塔
+├── ThreeJSSnake.tsx                  # 60 FPS 连续插值赛博机甲蛇（含护盾穹顶与低温光环）
+├── ThreeJSFood.tsx                   # 5 种科幻能量核心道具与地面全息定位环
+├── MultiViewBoard.tsx                # 单 WebGL 主视口 + 2D 战术雷达与视角快捷切换
+├── TacticalRadar.tsx                 # 零 WebGL 开销 2D 赛博战术雷达
+├── ParticleEffect.tsx                # 吃食物火花爆发 + 地面扩散全息冲击波环
+├── SnakeTrail.tsx                    # 固定对象池 Tron 霓虹残影与底部光晕
+├── DynamicLighting.tsx               # 程序化 Environment/Lightformer 反射与 3 点光照
+├── Audio3D.tsx                       # 独立空间音频组件（已移出主画布热路径，由 soundManager 统一管理音效）
+├── ThreeJSGameBoardEnhanced.tsx      # 增强版游戏板变体
 └── EnhancedGameDemo.tsx              # 演示组件
 ```
 
@@ -162,25 +168,19 @@ import { EnhancedGameDemo } from './Game/EnhancedGameDemo';
 <EnhancedGameDemo width={20} height={15} cellSize={1.2} />
 ```
 
-## 🚀 性能优化
+## 🚀 性能优化（60 FPS 流畅度加固）
 
-### 渲染优化
-- 使用 Three.js 的 LOD 系统
-- 对象实例化渲染
-- 动态批次处理
-- 视锥体剔除
+### 渲染与几何优化
+- **单 WebGL 画布架构**：`MultiViewBoard` 由 4 个并发 WebGL `<Canvas>` 精简为 1 个主 3D 画布 + 2D SVG `TacticalRadar`，释放 4 倍 GPU 性能
+- **GPU 实例化渲染**：`CyberArenaEnvironment` 使用 `InstancedMesh` 渲染 96 座天际线摩天楼、霓虹光带与 48 条数据光流，仅占用 3 次 Draw Call
+- **单层 GLSL 全息甲板**：用 1 个自定义着色器平面替代原先 400 个独立格子网格
+- **60 FPS 连续插值**：`ThreeJSSnake` 在 `useFrame` 中对蛇身每节坐标、关节与蛇头偏航角做平滑插值，并对齐联机服务端 `tick_interval`
 
-### 内存管理
-- 自动清理过期对象
-- 对象池机制
-- 内存泄漏检测
-- 垃圾回收优化
-
-### 网络优化
-- 增量状态更新
-- 数据压缩
-- 缓存策略
-- 延迟加载
+### 内存与主线程优化
+- **消除每帧光源重建**：`DynamicLighting` 移除每帧 `new THREE.PointLight`，改用稳定 React 光源 + 复用 `Vector3` 缓冲
+- **消除音频上下文卡顿**：从主画布移除每 150ms 新建 `AudioContext` 的 `SpatialAudio`，统一使用 `soundManager`
+- **固定对象池残影**：`SnakeTrail` 修复 `useEffect` 无限循环与几何体泄漏，改为固定网格池复用
+- **稳定游戏循环**：单机模式使用 `foodRef` 避免吃食物时重建 `setInterval`，相机仅在 FOV 变化时调用 `updateProjectionMatrix()`
 
 ## 🎨 视觉效果参数
 

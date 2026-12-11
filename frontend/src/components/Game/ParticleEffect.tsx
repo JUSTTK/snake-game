@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
@@ -9,14 +9,23 @@ export interface ParticleEffectProps {
   onComplete?: () => void;
 }
 
-interface Particle {
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
+interface ParticleState {
+  vx: number;
+  vy: number;
+  vz: number;
+  x: number;
+  y: number;
+  z: number;
   life: number;
   maxLife: number;
-  size: number;
-  color: THREE.Color;
 }
+
+const BURST_COLORS: Record<ParticleEffectProps['type'], string> = {
+  food: '#ff3b6b',
+  special: '#fbbf24',
+  turn: '#00d9f5',
+  death: '#ff2a6d',
+};
 
 export const ParticleEffect: React.FC<ParticleEffectProps> = ({
   position,
@@ -24,137 +33,153 @@ export const ParticleEffect: React.FC<ParticleEffectProps> = ({
   isActive,
   onComplete,
 }) => {
-  const particlesRef = useRef<THREE.Points>(null);
-  const [isComplete, setIsComplete] = useState(false);
-  const particlesRef2 = useRef<Particle[]>([]);
+  const pointsRef = useRef<THREE.Points>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+  const ringMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const [completed, setCompleted] = useState(false);
+  const completedRef = useRef(false);
+  const ringProgressRef = useRef(0);
 
-  useEffect(() => {
-    if (!isActive || isComplete) return;
+  const colorHex = BURST_COLORS[type] ?? '#00f5a0';
 
-    const particleCount = type === 'death' ? 50 : type === 'special' ? 40 : 25;
-    const particles: Particle[] = [];
+  const { particles, positions, colors } = useMemo(() => {
+    const count = type === 'death' ? 56 : type === 'special' ? 42 : 28;
+    const baseColor = new THREE.Color(colorHex);
+    const list: ParticleState[] = [];
+    const posArr = new Float32Array(count * 3);
+    const colArr = new Float32Array(count * 3);
 
-    for (let i = 0; i < particleCount; i++) {
-      const angle = (i / particleCount) * Math.PI * 2;
-      const radius = Math.random() * 2 + 0.5;
-      
-      const velocity = new THREE.Vector3(
-        Math.cos(angle) * radius * 0.02,
-        Math.random() * 0.05 + 0.02,
-        Math.sin(angle) * radius * 0.02
-      );
-
-      const colors = {
-        food: new THREE.Color('#fb7185'),
-        special: new THREE.Color('#facc15'),
-        turn: new THREE.Color('#67e8f9'),
-        death: new THREE.Color('#ef4444'),
-      };
-
-      particles.push({
-        position: new THREE.Vector3(position[0], position[1], position[2]),
-        velocity,
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const speed = (Math.random() * 0.08 + 0.03) * (type === 'death' ? 1.4 : 1);
+      list.push({
+        x: position[0],
+        y: position[1],
+        z: position[2],
+        vx: Math.cos(angle) * speed,
+        vy: Math.random() * 0.08 + 0.03,
+        vz: Math.sin(angle) * speed,
         life: 0,
-        maxLife: type === 'death' ? 120 : 60,
-        size: type === 'death' ? Math.random() * 0.15 + 0.05 : Math.random() * 0.08 + 0.02,
-        color: colors[type],
+        maxLife: type === 'death' ? 55 : 36,
       });
+
+      posArr[i * 3] = position[0];
+      posArr[i * 3 + 1] = position[1];
+      posArr[i * 3 + 2] = position[2];
+
+      colArr[i * 3] = baseColor.r;
+      colArr[i * 3 + 1] = baseColor.g;
+      colArr[i * 3 + 2] = baseColor.b;
     }
 
-    particlesRef2.current = particles;
-    setIsComplete(false);
-  }, [isActive, type, position, isComplete]);
+    return { particles: list, positions: posArr, colors: colArr };
+  }, [position, type, colorHex]);
 
-  useFrame(() => {
-    if (!particlesRef.current || particlesRef2.current.length === 0) return;
+  const baseColor = useMemo(() => new THREE.Color(colorHex), [colorHex]);
 
-    const particles = particlesRef2.current;
-    const positions = particlesRef.current.geometry.attributes.position.array as Float32Array;
-    const colors = particlesRef.current.geometry.attributes.color.array as Float32Array;
+  useFrame((_, delta) => {
+    if (!isActive || completedRef.current) return;
 
-    let activeParticles = 0;
+    const dt = Math.min(delta * 60, 2);
+
+    // Animate floor shockwave ring
+    ringProgressRef.current += 0.045 * dt;
+    if (ringRef.current && ringMatRef.current) {
+      const p = Math.min(ringProgressRef.current, 1);
+      const scale = 0.5 + p * (type === 'death' ? 3.4 : 2.2);
+      ringRef.current.scale.set(scale, scale, 1);
+      ringMatRef.current.opacity = (1 - p) * 0.75;
+    }
+
+    if (!pointsRef.current) return;
+    const posAttr = pointsRef.current.geometry.attributes.position as THREE.BufferAttribute;
+    const colAttr = pointsRef.current.geometry.attributes.color as THREE.BufferAttribute;
+    const posArray = posAttr.array as Float32Array;
+    const colArray = colAttr.array as Float32Array;
+
+    let aliveCount = 0;
 
     for (let i = 0; i < particles.length; i++) {
-      const particle = particles[i];
-      
-      if (particle.life < particle.maxLife) {
-        activeParticles++;
-        
-        // 更新位置
-        particle.position.add(particle.velocity);
-        particle.velocity.y -= 0.0008; // 重力
-        particle.velocity.multiplyScalar(0.98); // 阻力
-        
-        particle.life++;
-        
-        const lifeRatio = particle.life / particle.maxLife;
-        const fadeAlpha = 1 - lifeRatio;
-        
-        // 更新颜色（带透明度渐变）
-        const color = particle.color.clone();
-        color.multiplyScalar(fadeAlpha);
-        
-        positions[i * 3] = particle.position.x;
-        positions[i * 3 + 1] = particle.position.y;
-        positions[i * 3 + 2] = particle.position.z;
-        
-        colors[i * 3] = color.r;
-        colors[i * 3 + 1] = color.g;
-        colors[i * 3 + 2] = color.b;
+      const p = particles[i];
+      if (p.life < p.maxLife) {
+        aliveCount++;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vy -= 0.0024 * dt;
+        p.vx *= 0.96;
+        p.vz *= 0.96;
+        p.life += dt;
+
+        const fade = Math.max(0, 1 - p.life / p.maxLife);
+        posArray[i * 3] = p.x;
+        posArray[i * 3 + 1] = Math.max(0.05, p.y);
+        posArray[i * 3 + 2] = p.z;
+
+        colArray[i * 3] = baseColor.r * fade;
+        colArray[i * 3 + 1] = baseColor.g * fade;
+        colArray[i * 3 + 2] = baseColor.b * fade;
       }
     }
 
-    particlesRef.current.geometry.attributes.position.needsUpdate = true;
-    particlesRef.current.geometry.attributes.color.needsUpdate = true;
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
 
-    if (activeParticles === 0 && !isComplete) {
-      setIsComplete(true);
+    if (aliveCount === 0 && !completedRef.current) {
+      completedRef.current = true;
+      setCompleted(true);
       onComplete?.();
     }
   });
 
-  if (!isActive || isComplete) return null;
-
-  const particleCount = particlesRef2.current.length;
-  const positions = new Float32Array(particleCount * 3);
-  const colors = new Float32Array(particleCount * 3);
-
-  // 初始化位置和颜色
-  for (let i = 0; i < particleCount; i++) {
-    const particle = particlesRef2.current[i];
-    positions[i * 3] = particle.position.x;
-    positions[i * 3 + 1] = particle.position.y;
-    positions[i * 3 + 2] = particle.position.z;
-    
-    colors[i * 3] = particle.color.r;
-    colors[i * 3 + 1] = particle.color.g;
-    colors[i * 3 + 2] = particle.color.b;
-  }
+  if (!isActive || completed) return null;
 
   return (
-    <points ref={particlesRef}>
-      <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          array={positions}
-          count={particleCount}
-          itemSize={3}
+    <group>
+      {/* Expanding holographic shockwave ring */}
+      <mesh
+        ref={ringRef}
+        position={[position[0], 0.04, position[2]]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <ringGeometry args={[0.35, 0.5, 32]} />
+        <meshBasicMaterial
+          ref={ringMatRef}
+          color={colorHex}
+          transparent
+          opacity={0.75}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          side={THREE.DoubleSide}
         />
-        <bufferAttribute
-          attach="attributes-color"
-          array={colors}
-          count={particleCount}
-          itemSize={3}
+      </mesh>
+
+      {/* Additive glowing spark burst */}
+      <points ref={pointsRef}>
+        <bufferGeometry>
+          <bufferAttribute
+            attach="attributes-position"
+            array={positions}
+            count={particles.length}
+            itemSize={3}
+          />
+          <bufferAttribute
+            attach="attributes-color"
+            array={colors}
+            count={particles.length}
+            itemSize={3}
+          />
+        </bufferGeometry>
+        <pointsMaterial
+          size={type === 'death' ? 0.22 : 0.14}
+          vertexColors
+          transparent
+          opacity={0.95}
+          sizeAttenuation
+          depthWrite={false}
+          blending={THREE.AdditiveBlending}
         />
-      </bufferGeometry>
-      <pointsMaterial
-        size={type === 'death' ? 0.15 : 0.08}
-        vertexColors
-        transparent
-        opacity={0.8}
-        sizeAttenuation={true}
-        blending={THREE.AdditiveBlending}
-      />
-    </points>
+      </points>
+    </group>
   );
 };

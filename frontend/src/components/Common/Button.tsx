@@ -17,28 +17,29 @@ export const Button: React.FC<ButtonProps> = ({
   size = 'md',
   className = '',
 }) => {
-  const baseClasses = 'rounded-md font-medium transition-colors duration-200';
+  const baseClasses =
+    'rounded-xl font-semibold tracking-wide transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-cyan-400/40';
 
-  const variantStyles: Record<string, React.CSSProperties> = {
-    primary: { backgroundColor: 'var(--accent-primary)', color: 'var(--bg-primary)' },
-    secondary: { backgroundColor: 'var(--bg-card-hover)', color: 'var(--text-primary)' },
-    danger: { backgroundColor: 'var(--accent-red)', color: '#ffffff' },
+  const variantClasses: Record<NonNullable<ButtonProps['variant']>, string> = {
+    primary: 'cyber-btn-primary',
+    secondary: 'cyber-btn-ghost',
+    danger:
+      'bg-gradient-to-r from-rose-600 to-pink-600 text-white shadow-[0_0_16px_rgba(255,59,107,0.3)] hover:brightness-110',
   };
 
   const sizeClasses = {
-    sm: 'px-3 py-1 text-sm',
-    md: 'px-4 py-2 text-base',
-    lg: 'px-6 py-3 text-lg',
+    sm: 'px-3 py-1.5 text-xs',
+    md: 'px-4 py-2.5 text-sm',
+    lg: 'px-6 py-3 text-base',
   };
 
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`${baseClasses} ${sizeClasses[size]} ${
+      className={`${baseClasses} ${variantClasses[variant]} ${sizeClasses[size]} ${
         disabled ? 'cursor-not-allowed opacity-50' : ''
       } ${className}`.trim()}
-      style={variantStyles[variant]}
     >
       {children}
     </button>
