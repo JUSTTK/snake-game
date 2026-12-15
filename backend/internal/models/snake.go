@@ -114,10 +114,13 @@ func (s *Snake) Move() {
 		s.targetLen = len(s.Body)
 	}
 
-	s.Body = append([]Point{newHead}, s.Body...)
-	if len(s.Body) > s.targetLen {
-		s.Body = s.Body[:len(s.Body)-1]
+	// Reuse the backing array between growth steps. Go's copy handles the
+	// overlapping ranges, dropping the old tail unless the snake just grew.
+	if len(s.Body) < s.targetLen {
+		s.Body = append(s.Body, Point{})
 	}
+	copy(s.Body[1:], s.Body)
+	s.Body[0] = newHead
 
 	s.TickEffects()
 }

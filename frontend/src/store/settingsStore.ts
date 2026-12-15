@@ -189,9 +189,18 @@ const ACHIEVEMENT_DEFINITIONS: Omit<Achievement, 'unlocked' | 'unlockedAt'>[] = 
 const loadFromStorage = <T>(key: string, fallback: T): T => {
   try {
     const stored = localStorage.getItem(key);
-    if (stored) {
-      return { ...fallback, ...JSON.parse(stored) };
+    if (stored === null) return fallback;
+    const value = JSON.parse(stored);
+    if (value === null || typeof value !== typeof fallback || Array.isArray(value)) return fallback;
+    if (typeof value !== 'object') return value;
+
+    // Older settings can be partial. Restore missing or corrupt fields from
+    // defaults without turning strings, numbers or booleans into objects.
+    const merged = { ...fallback, ...value };
+    for (const [key, defaultValue] of Object.entries(fallback as object)) {
+      if (typeof merged[key] !== typeof defaultValue) merged[key] = defaultValue;
     }
+    return merged;
   } catch {
     // localStorage may be unavailable in some environments
   }
@@ -336,3 +345,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     saveToStorage('snake_control_scheme', 'arrows');
   },
 }));
+
+// Apply persisted volumes and mute flags before either game initializes audio.
+const { soundEnabled, soundVolume, musicEnabled, musicVolume } = useSettingsStore.getState();
+soundManager.setConfig({ enabled: soundEnabled, volume: soundVolume, musicEnabled, musicVolume });

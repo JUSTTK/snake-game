@@ -119,6 +119,24 @@ func TestWebSocketMessage_Marshal(t *testing.T) {
 	}
 }
 
+func TestClientConn_CooldownNotifiesOnce(t *testing.T) {
+	c := &clientConn{send: make(chan []byte, 5)}
+	if !c.checkStateChangeCooldown() || c.checkStateChangeCooldown() || c.checkStateChangeCooldown() {
+		t.Fatal("expected only first action to be accepted")
+	}
+	if len(c.send) != 1 {
+		t.Fatalf("expected one cooldown notification, got %d", len(c.send))
+	}
+	var msg WebSocketMessage
+	if err := json.Unmarshal(<-c.send, &msg); err != nil || msg.Type != "ERROR" || msg.Data != "Please wait before changing game state" {
+		t.Fatalf("unexpected cooldown notification: %+v (%v)", msg, err)
+	}
+	c.lastStateChange = time.Now().Add(-stateChangeCooldown)
+	if !c.checkStateChangeCooldown() || c.checkStateChangeCooldown() || len(c.send) != 1 {
+		t.Fatal("new cooldown window did not reset the notification")
+	}
+}
+
 func TestClientConn_Enqueue_Concurrent(t *testing.T) {
 	testUpgrader := websocket.Upgrader{}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

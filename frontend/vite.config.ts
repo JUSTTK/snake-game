@@ -96,6 +96,7 @@ export default defineConfig({
     },
   },
   server: {
+    watch: { ignored: ['**/dist/**', '**/test-results/**'] },
     proxy: {
       '/api': {
         target: 'http://localhost:8081',

@@ -1,6 +1,29 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Snake game e2e', () => {
+  test('persists a livery and changes all camera presets in one canvas', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && /WebGL|shader/i.test(msg.text())) errors.push(msg.text());
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: '下一款涂装' }).click();
+    await expect(page.getByText('极光黑')).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('极光黑')).toBeVisible();
+    await page.getByRole('button', { name: /单机模式/ }).click();
+    const canvas = page.locator('canvas');
+    await expect(canvas).toBeVisible();
+    for (const name of ['俯视图', '透视跟随', '等轴视角', '紧跟模式', '舒适模式']) {
+      const toggle = page.getByRole('button', { name });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      await expect(canvas).toHaveCount(1);
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('loads the mode selector and navigates to single player', async ({ page }) => {
     await page.goto('/');
 

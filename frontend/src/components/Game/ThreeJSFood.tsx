@@ -57,6 +57,15 @@ export const ThreeJSFood: React.FC<ThreeJSFoodProps> = ({
 
   return (
     <group position={[x, 0, z]}>
+      <mesh rotation={[-Math.PI/2,0,0]} position={[0,.009,0]}>
+        <planeGeometry args={[cellSize*2.35,cellSize*2.35]}/>
+        <shaderMaterial transparent depthWrite={false} blending={THREE.AdditiveBlending}
+          uniforms={{tint:{value:new THREE.Color(accentColor)}}}
+          vertexShader={`varying vec2 v;
+            void main(){ v=uv-.5; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`}
+          fragmentShader={`varying vec2 v; uniform vec3 tint;
+            void main(){gl_FragColor=vec4(tint,.52*exp(-21.*dot(v,v)));}`}/>
+      </mesh>
       {/* Holographic ground projection target ring */}
       <mesh
         ref={groundRingRef}

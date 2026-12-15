@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useGameStore } from '../store/gameStore';
 import { gameAPI } from '../services/api';
+import { soundManager } from '../services/soundManager';
 import { Room } from '../types/game';
 
 vi.mock('../services/api', () => ({
@@ -87,7 +88,7 @@ describe('useGameStore', () => {
   it('should not send MOVE when disconnected', () => {
     useGameStore.getState().setConnected(false);
     useGameStore.getState().moveSnake('UP');
-    expect(gameAPI.sendMessage).not.toHaveBeenCalled();
+    expect(gameAPI.sendMessage).toHaveBeenCalledTimes(0);
   });
 
   it('should send START_GAME when connected', () => {
@@ -102,7 +103,7 @@ describe('useGameStore', () => {
     expect(gameAPI.sendMessage).toHaveBeenCalledWith('RESTART_GAME');
   });
 
-  it('should pause game when playing', () => {
+  it('requests pause without changing state before server confirmation', () => {
     const room: Room = {
       id: 'room-1',
       name: 'Test Room',
@@ -118,7 +119,7 @@ describe('useGameStore', () => {
 
     useGameStore.getState().pauseGame();
 
-    expect(useGameStore.getState().gameState).toBe('PAUSED');
+    expect(useGameStore.getState().gameState).toBe('PLAYING');
     expect(gameAPI.sendMessage).toHaveBeenCalledWith('PAUSE');
   });
 
@@ -138,10 +139,10 @@ describe('useGameStore', () => {
 
     useGameStore.getState().pauseGame();
 
-    expect(gameAPI.sendMessage).not.toHaveBeenCalled();
+    expect(gameAPI.sendMessage).toHaveBeenCalledTimes(0);
   });
 
-  it('should resume game when paused', () => {
+  it('requests resume without changing state before server confirmation', () => {
     const room: Room = {
       id: 'room-1',
       name: 'Test Room',
@@ -157,7 +158,7 @@ describe('useGameStore', () => {
 
     useGameStore.getState().resumeGame();
 
-    expect(useGameStore.getState().gameState).toBe('PLAYING');
+    expect(useGameStore.getState().gameState).toBe('PAUSED');
     expect(gameAPI.sendMessage).toHaveBeenCalledWith('RESUME');
   });
 
@@ -169,6 +170,38 @@ describe('useGameStore', () => {
     expect(gameAPI.disconnect).toHaveBeenCalled();
     expect(useGameStore.getState().connected).toBe(false);
     expect(useGameStore.getState().room).toBeNull();
+  });
+
+  it('rejects failed room admission so the login page can stay open', async () => {
+    vi.mocked(gameAPI.connect).mockRejectedValueOnce(new Error('房间已满'));
+    await expect(useGameStore.getState().connect('r', 'p1', '玩家')).rejects.toThrow('房间已满');
+    expect(useGameStore.getState()).toMatchObject({ connected: false, room: null, error: '房间已满' });
+  });
+
+  it('handles server state transitions, reconnects and new-round score resets', async () => {
+    await useGameStore.getState().connect('r', 'p1', '玩家');
+    const notify = vi.mocked(gameAPI.onGameState).mock.calls[0][0];
+    const state = (id: string, score: number, game_state = 'PLAYING') => notify({
+      type: 'GAME_STATE',
+      data: {
+        id: 'r', game_state,
+        players: [{id, player_id: 'p1', score, alive: true, body: [{x: 3, y: 4}]}],
+      },
+    });
+    state('first', 0, 'WAITING');
+    state('first', 0);
+    state('first', 10);
+    expect(soundManager.play).toHaveBeenLastCalledWith('eat_normal');
+    state('first', 30);
+    expect(soundManager.play).toHaveBeenLastCalledWith('eat_special');
+    state('first', 30, 'PAUSED');
+    expect(useGameStore.getState().gameState).toBe('PAUSED');
+    state('first', 0);
+    expect(useGameStore.getState().myPreviousScore).toBe(0);
+    state('first', 10);
+    expect(soundManager.play).toHaveBeenLastCalledWith('eat_normal');
+    state('replacement', 0);
+    expect(useGameStore.getState()).toMatchObject({mySnakeId: 'replacement', myPreviousScore: 0});
   });
 
   it('should reset state on disconnect', () => {

@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { useSettingsStore, type KeyBinding } from '../../store/settingsStore';
 import { FOOD_CONFIG, type FoodType } from '../../types/game';
 
-export const GuidePanel: React.FC = () => {
-  const [guideOpen, setGuideOpen] = useState(false);
+export const GuidePanel: React.FC<{ guideOpen: boolean; setGuideOpen: (open: boolean) => void }> = ({ guideOpen,setGuideOpen }) => {
   const [activeSection, setActiveSection] = useState<'controls' | 'food' | 'tips'>('controls');
   const keyBindings = useSettingsStore((s) => s.keyBindings);
 
@@ -11,14 +10,9 @@ export const GuidePanel: React.FC = () => {
     return (
       <button
         onClick={() => setGuideOpen(true)}
-        className="rounded-xl border px-3 py-2 text-sm font-medium transition-all hover:opacity-80"
-        style={{
-          borderColor: 'var(--border-primary)',
-          backgroundColor: 'var(--bg-input)',
-          color: 'var(--text-secondary)',
-        }}
+        className="help-link"
       >
-        📖 操作指南
+        操作指南
       </button>
     );
   }
@@ -88,7 +82,7 @@ const ControlsGuide: React.FC<{ keyBindings: KeyBinding }> = ({ keyBindings }) =
   return (
     <div className="space-y-4">
       <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-        使用键盘控制蛇的移动方向，避免撞墙和撞到自己。
+        用方向键、WASD 或滑动屏幕转向。选用自定义键位后，按下方设置操作。俯视图搭配舒适模式可查看全场，透视跟随支持鼠标拖动和滚轮缩放。
       </p>
       <div className="space-y-2">
         {controls.map((ctrl) => (

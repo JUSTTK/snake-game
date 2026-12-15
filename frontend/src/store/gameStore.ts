@@ -25,10 +25,7 @@ interface GameStateStore {
   disconnect: () => void;
 }
 
-const getMySnake = (room: Room | null, playerID: string, mySnakeId: string | null) =>
-  room?.players.find((snake) => snake.player_id === playerID || snake.id === mySnakeId);
-
-export const useGameStore = create<GameStateStore>((set, get) => ({
+const initialState = {
   room: null,
   gameState: null,
   mySnakeId: null,
@@ -36,6 +33,10 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
   myWasAlive: true,
   connected: false,
   error: null,
+};
+
+export const useGameStore = create<GameStateStore>((set, get) => ({
+  ...initialState,
 
   setRoom: (room) => set({ room, gameState: room.game_state }),
   setMySnakeId: (snakeId) => set({ mySnakeId: snakeId }),
@@ -59,10 +60,8 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
   pauseGame: () => {
     const { connected, gameState } = get();
     if (connected && gameState === 'PLAYING') {
-      set((state) => ({
-        gameState: 'PAUSED',
-        room: state.room ? { ...state.room, game_state: 'PAUSED' } : null,
-      }));
+      // Only a server broadcast confirms a transition. Rate-limited requests
+      // must not leave the client playing while the room is actually paused.
       gameAPI.sendMessage('PAUSE');
     }
   },
@@ -70,10 +69,6 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
   resumeGame: () => {
     const { connected, gameState } = get();
     if (connected && gameState === 'PAUSED') {
-      set((state) => ({
-        gameState: 'PLAYING',
-        room: state.room ? { ...state.room, game_state: 'PLAYING' } : null,
-      }));
       gameAPI.sendMessage('RESUME');
     }
   },
@@ -89,12 +84,13 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
     const { connected } = get();
     if (connected) {
       gameAPI.sendMessage('LEAVE');
-      get().disconnect();
     }
+    get().disconnect();
   },
 
   connect: async (roomID: string, playerID: string, playerName: string) => {
     soundManager.initialize();
+    set(initialState);
 
     try {
       gameAPI.onGameState((message) => {
@@ -103,52 +99,37 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
           return;
         }
 
-        const prevState = get();
-        const previousRoom = prevState.room;
-        const previousGameState = prevState.gameState;
+        const previous = get();
+        // The server allocates a new snake ID when the same player reconnects.
+        const snake = data.players.find((player) => player.player_id === playerID);
+        const score = snake?.score ?? 0;
+        const alive = snake?.alive ?? true;
+        const changedState = data.game_state !== previous.gameState;
+        const changedRoster = data.players.length !== previous.room?.players.length;
+        set({
+          room: data,
+          gameState: data.game_state,
+          mySnakeId: snake?.id ?? null,
+          myPreviousScore: score,
+          myWasAlive: alive,
+          error: changedState || changedRoster ? null : previous.error,
+        });
 
-        set({ room: data, gameState: data.game_state });
-
-        const previousSnake = getMySnake(previousRoom, playerID, prevState.mySnakeId);
-        const mySnake = getMySnake(data, playerID, prevState.mySnakeId);
-
-        if (mySnake && !prevState.mySnakeId && mySnake.id) {
-          set({
-            mySnakeId: mySnake.id,
-            myPreviousScore: mySnake.score || 0,
-            myWasAlive: mySnake.alive ?? true,
-          });
-        }
-
-        if (mySnake) {
-          const myPreviousScore = prevState.myPreviousScore;
-          const myWasAlive = prevState.myWasAlive;
-
-          if (mySnake.score !== undefined && mySnake.score > myPreviousScore) {
-            soundManager.play(mySnake.score - myPreviousScore >= 5 ? 'eat_special' : 'eat_normal');
-            set({ myPreviousScore: mySnake.score });
-          }
-
-          const previousHead = previousSnake?.body[0];
-          const nextHead = mySnake.body[0];
-          const hasMoved =
-            previousHead &&
-            nextHead &&
-            (previousHead.x !== nextHead.x || previousHead.y !== nextHead.y);
-
-          if (hasMoved && (mySnake.score ?? 0) <= myPreviousScore) {
+        if (snake?.id && snake.id === previous.mySnakeId && previous.gameState === 'PLAYING') {
+          const before = previous.room?.players.find((player) => player.id === snake.id)?.body[0];
+          const head = snake.body[0];
+          const points = score - previous.myPreviousScore;
+          if (!alive && previous.myWasAlive) {
+            soundManager.play('game_over');
+          } else if (points > 0) {
+            // Multiplayer awards 10 points for regular food and 20+ for items.
+            soundManager.play(points > 10 ? 'eat_special' : 'eat_normal');
+          } else if (before && head && (before.x !== head.x || before.y !== head.y)) {
             soundManager.playMoveTick();
           }
-
-          if ((mySnake.alive ?? true) === false && myWasAlive) {
-            soundManager.play('game_over');
-            set({ myWasAlive: false });
-          } else if ((mySnake.alive ?? true) && !myWasAlive) {
-            set({ myWasAlive: true });
-          }
         }
 
-        if (data.game_state === 'PLAYING' && previousGameState !== 'PLAYING') {
+        if (data.game_state === 'PLAYING' && changedState) {
           soundManager.play('game_start');
         }
       });
@@ -168,27 +149,17 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
       });
 
       await gameAPI.connect(roomID, playerID, playerName);
-      set({ connected: true, error: null });
     } catch (error) {
-      console.error('连接失败:', error);
-      set({
-        connected: false,
-        error: '连接服务器失败，请检查网络连接后重试。',
-      });
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      const message = error instanceof Error ? error.message : '连接服务器失败，请检查网络连接后重试。';
+      set({ connected: false, error: message });
+      throw new Error(message);
     }
   },
 
   disconnect: () => {
     gameAPI.disconnect();
     soundManager.setBackgroundMusicActive(false);
-    set({
-      connected: false,
-      room: null,
-      gameState: null,
-      mySnakeId: null,
-      myPreviousScore: 0,
-      myWasAlive: true,
-      error: null,
-    });
+    set(initialState);
   },
 }));

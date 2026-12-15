@@ -157,4 +157,29 @@ describe('useSettingsStore', () => {
       expect(typeof a.condition).toBe('function');
     }
   });
+
+  it('restores scalar settings before audio initialization and fills older defaults', async () => {
+    localStorage.setItem('snake_theme', '"neon"');
+    localStorage.setItem('snake_graphics', '"low"');
+    localStorage.setItem('snake_control_scheme', '"custom"');
+    localStorage.setItem('snake_key_bindings', '{"up":"i","down":false}');
+    localStorage.setItem('snake_sound_enabled', 'false');
+    localStorage.setItem('snake_sound_volume', '0.31');
+    localStorage.setItem('snake_music_enabled', 'false');
+    localStorage.setItem('snake_music_volume', '0');
+    localStorage.setItem('snake_show_fps', '"invalid"');
+    localStorage.setItem('snake_particle_effects', 'false');
+    vi.resetModules();
+    const { useSettingsStore: restored } = await import('../store/settingsStore');
+    const { soundManager } = await import('../services/soundManager');
+    expect(restored.getState()).toMatchObject({
+      theme: 'neon', graphicsQuality: 'low', controlScheme: 'custom',
+      keyBindings: { up: 'i', down: 'ArrowDown', left: 'ArrowLeft' },
+      showFps: false, particleEffects: false,
+    });
+    expect(soundManager.getConfig()).toEqual({
+      enabled: false, volume: 0.31, musicEnabled: false, musicVolume: 0,
+    });
+    localStorage.clear();
+  });
 });

@@ -1,24 +1,23 @@
 import { useEffect } from 'react';
 import { useGameStore } from '../store/gameStore';
+import { useSettingsStore } from '../store/settingsStore';
 import { soundManager } from '../services/soundManager';
-import { isReverseDirection, isTypingTarget, keyToDirection } from '../utils/direction';
+import { isReverseDirection, isTypingTarget } from '../utils/direction';
+import { directionForKey } from '../utils/singlePlayer';
 
 export const useKeyPress = () => {
-  const moveSnake = useGameStore((state) => state.moveSnake);
-  const pauseGame = useGameStore((state) => state.pauseGame);
-  const resumeGame = useGameStore((state) => state.resumeGame);
-  const gameState = useGameStore((state) => state.gameState);
-  const connected = useGameStore((state) => state.connected);
-  const room = useGameStore((state) => state.room);
-  const mySnakeId = useGameStore((state) => state.mySnakeId);
-
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!connected || isTypingTarget(event.target)) {
+      // Read at input time instead of replacing the listener on each room tick.
+      const { connected, gameState, room, mySnakeId, moveSnake, pauseGame, resumeGame } =
+        useGameStore.getState();
+      if (!connected || event.altKey || event.ctrlKey || event.metaKey || isTypingTarget(event.target)) {
         return;
       }
 
-      const direction = keyToDirection(event.key);
+      const { controlScheme, keyBindings } = useSettingsStore.getState();
+      const key = event.key === ' ' ? 'Space' : event.key;
+      const direction = directionForKey(key, controlScheme === 'custom' ? keyBindings : undefined);
       if (direction) {
         event.preventDefault();
 
@@ -27,7 +26,10 @@ export const useKeyPress = () => {
         }
 
         const mySnake = room?.players.find((player) => player.id === mySnakeId);
-        if (mySnake?.direction && isReverseDirection(mySnake.direction, direction)) {
+        if (
+          !mySnake || mySnake.alive === false || mySnake.direction === direction ||
+          isReverseDirection(mySnake.direction, direction)
+        ) {
           return;
         }
 
@@ -36,7 +38,7 @@ export const useKeyPress = () => {
         return;
       }
 
-      if (event.code !== 'Space') {
+      if (key.toLowerCase() !== keyBindings.pause.toLowerCase()) {
         return;
       }
 
@@ -54,5 +56,5 @@ export const useKeyPress = () => {
 
     window.addEventListener('keydown', handleKeyDown, { passive: false });
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [connected, gameState, moveSnake, mySnakeId, pauseGame, resumeGame, room]);
+  }, []);
 };

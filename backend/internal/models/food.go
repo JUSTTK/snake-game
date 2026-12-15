@@ -2,6 +2,7 @@ package models
 
 import (
 	"math/rand"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -31,8 +32,8 @@ func NewFood(pos Point, foodType FoodType) *Food {
 }
 
 type FoodSpawnConfig struct {
-	Type       FoodType
-	Weight     float32
+	Type        FoodType
+	Weight      float32
 	MinSnakeLen int
 }
 
@@ -49,75 +50,49 @@ func GenerateRandomFood(mapSize Point, occupiedPoints []Point) *Food {
 }
 
 func GenerateRandomFoodWithSnakeLen(mapSize Point, occupiedPoints []Point, maxSnakeLen int) *Food {
-	for attempt := 0; attempt < 100; attempt++ {
-		pos := Point{
-			X: rand.Intn(mapSize.X),
-			Y: rand.Intn(mapSize.Y),
-		}
-
-		occupied := false
-		for _, p := range occupiedPoints {
-			if p == pos {
-				occupied = true
-				break
-			}
-		}
-
-		if !occupied {
-			foodType := pickFoodType(maxSnakeLen)
-			return NewFood(pos, foodType)
-		}
-	}
-
-	pos := Point{
-		X: rand.Intn(mapSize.X),
-		Y: rand.Intn(mapSize.Y),
-	}
-	return NewFood(pos, NormalFood)
+	return SpawnFood(mapSize, occupiedPoints, nil, 0, maxSnakeLen)
 }
 
 func GenerateRandomFoodAvoidProximity(mapSize Point, occupiedPoints []Point, snakeHeads []Point, minDistance int) *Food {
-	for attempt := 0; attempt < 50; attempt++ {
-		pos := Point{
-			X: rand.Intn(mapSize.X),
-			Y: rand.Intn(mapSize.Y),
-		}
+	return SpawnFood(mapSize, occupiedPoints, snakeHeads, minDistance, 0)
+}
 
-		occupied := false
-		for _, p := range occupiedPoints {
-			if p == pos {
-				occupied = true
-				break
-			}
-		}
-		if occupied {
+// SpawnFood prefers distance from heads, but never overlaps a snake or food.
+// A full board has no valid spawn and returns nil.
+func SpawnFood(size Point, occupied, heads []Point, minDistance, maxSnakeLen int) *Food {
+	// Sparse boards usually succeed on the first try, without building a map.
+try:
+	for attempt := 0; attempt < 16; attempt++ {
+		pos := Point{X: rand.Intn(size.X), Y: rand.Intn(size.Y)}
+		if slices.Contains(occupied, pos) {
 			continue
 		}
-
-		if minDistance > 0 {
-			tooClose := false
-			for _, head := range snakeHeads {
-				dx := pos.X - head.X
-				dy := pos.Y - head.Y
-				if dx*dx+dy*dy < minDistance*minDistance {
-					tooClose = true
-					break
-				}
-			}
-			if tooClose && attempt < 40 {
-				continue
+		for _, head := range heads {
+			dx, dy := pos.X-head.X, pos.Y-head.Y
+			if dx*dx+dy*dy < minDistance*minDistance {
+				continue try
 			}
 		}
-
-		foodType := pickFoodType(0)
-		return NewFood(pos, foodType)
+		return NewFood(pos, pickFoodType(maxSnakeLen))
 	}
 
-	pos := Point{
-		X: rand.Intn(mapSize.X),
-		Y: rand.Intn(mapSize.Y),
+	// Crowded board: relax the distance and scan from a random cell.
+	taken := make(map[Point]bool, len(occupied))
+	for _, p := range occupied {
+		taken[p] = true
 	}
-	return NewFood(pos, NormalFood)
+	pos := Point{X: rand.Intn(size.X), Y: rand.Intn(size.Y)}
+	for step := 0; step <= len(taken); step++ {
+		if !taken[pos] {
+			return NewFood(pos, pickFoodType(maxSnakeLen))
+		}
+		pos.X++
+		if pos.X == size.X {
+			pos.X = 0
+			pos.Y = (pos.Y + 1) % size.Y
+		}
+	}
+	return nil
 }
 
 func pickFoodType(maxSnakeLen int) FoodType {

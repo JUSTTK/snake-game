@@ -1,206 +1,290 @@
-# 贪吃蛇 3D 🐍✨
+<div align="center">
 
-> 经典玩法，全新视角。用 Three.js 打造的沉浸式贪吃蛇体验。
+# NEON SNAKE 3D · 赛博机甲贪吃蛇 🐍✨
+
+**经典玩法，全新维度。基于 React + Three.js + Go WebSocket 打造的 3D 赛博机甲贪吃蛇与多人实时竞技场。**
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![React](https://img.shields.io/badge/React-18.2-61DAFB?logo=react)](https://reactjs.org/)
 [![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?logo=three.js)](https://threejs.org/)
 [![Go](https://img.shields.io/badge/Go-1.21-00ADD8?logo=go)](https://golang.org/)
 
+<br />
+
+<img src="docs/images/lobby-lava.png" alt="NEON SNAKE 3D 游戏大厅 — 熔岩白机甲蛇展厅" width="100%" />
+
+*3D 机甲展厅大厅：程序化机甲蝰蛇随呼吸轻微律动，支持实时切换熔岩白、极光黑与星云紫三款涂装*
+
+</div>
+
+---
+
+## 🖼️ 游戏实机预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/lobby-aurora.png" alt="游戏大厅 — 极光黑涂装" width="100%" />
+      <br />
+      <strong>🎨 多涂装 3D 展厅（极光黑）</strong><br />
+      <sub>大厅支持实时切换熔岩白 / 极光黑 / 星云紫，光影与主色调联动更新</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/arena-isometric.png" alt="单机模式 — 等轴视角赛博竞技场" width="100%" />
+      <br />
+      <strong>🏙️ 赛博全息竞技场 · 等轴视角</strong><br />
+      <sub>GLSL 霓虹甲板、实例化都市天际线与右侧零 WebGL 开销战术雷达</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/arena-perspective.png" alt="单机模式 — 透视跟随视角" width="100%" />
+      <br />
+      <strong>🎥 透视跟随 · 紧跟模式特写</strong><br />
+      <sub>贴地低角度追逐镜头，近距离欣赏分层装甲鳞片、能量关节与量子超晶</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/multiplayer-battle.png" alt="多人实时联机对战" width="100%" />
+      <br />
+      <strong>⚔️ 多人 WebSocket 实时对战</strong><br />
+      <sub>最多 4 人同场竞技，后端权威 tick 同步，实时排行榜与全局雷达一览无余</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 🎯 项目特色
 
-这不是你记忆中的那个 2D 网格贪吃蛇。在这里：
+在大厅可以 360° 氛围预览程序化机甲蛇，并为单机模式自由选择 **熔岩白**、**极光黑** 或 **星云紫** 涂装（自动持久化至 `localStorage`）；联机对局则沿用服务器分配的队色。
 
-- **赛博 3D 渲染**：Three.js + 自定义 GLSL 全息甲板着色器、激光力场墙、四角能量塔与 `InstancedMesh` 赛博都市天际线
-- **60 FPS 连续平滑移动**：蛇身每节、能量关节、转向偏航角与头部点光源均按 60 FPS 连续插值，联机自动对齐服务端 `tick_interval`
-- **三视角 + 零开销战术雷达**：单 WebGL 高性能主视口配合 2D 赛博全地图战术雷达与快捷视角切换，告别多画布卡顿
-- **机甲风格建模与科幻 HUD**：赛博机甲蛇（LED 战术目镜、生物电背脊脉冲、六边形全息护盾）、5 种能量核心道具与毛玻璃赛博 HUD
-- **智能相机跟随**：相机能预判你的前进方向，还会悄悄帮你找食物
-- **两种相机模式**：「舒适模式」给你开阔视野，「紧跟模式」提供沉浸体验
-- **多人实时对战**：通过 WebSocket 实现真正意义上的多人同场竞技，状态由后端权威推进（含防双键逆行自杀、防对头穿模与防食物饥荒）
-- **5 种食物系统**：普通 / 特殊 / 减速 / 护盾 / 缩短，按蛇身长度加权刷新，策略性十足
-- **护盾免死机制**：吃到护盾食物可抵消一次致命碰撞（含撞墙、自撞、对撞）
-- **复古 8-bit 音效**：游戏开始、吃食物、转向、失败，每个动作都有声音
-- **动态背景音乐**：游戏进行中自动播放轻快的背景旋律
-- **可配置化运行**：地图尺寸、tick 间隔、最大人数、允许来源等均可通过环境变量调整
-- **安全与限流**：WebSocket Origin 校验、消息速率限制，防止 CSWSH 与洪水攻击
-- **成就系统**：单机模式记录累计进食、护盾使用、零失误等成就，持久化到 localStorage
+- **程序化机甲建模**：大厅展厅（`Showroom`）与对局竞技场共用头甲、LED 眼部灯带、可动下颌、獠牙、蛇信与分层鳞片（`Viper` / `viperGeometry`）。对局采用轻量实例化批量绘制，兼顾精致质感与流畅帧率。
+- **60 FPS 连续平滑移动**：转弯沿格点路径连续插值并按局部切线顺滑偏航，支持双步转向队列防吞键；联机动画自动跟随服务端的 `tick_interval`。
+- **三种视角 + 战术雷达**：**等轴视角**、**俯视图** 与 **透视跟随** 共用同一个 WebGL 画布，支持桌面端鼠标环绕/滚轮缩放，配合右侧零 WebGL 开销的 SVG **战术雷达** 实时同步蛇头、蛇身与能量核心坐标。
+- **两种相机模式**：「舒适模式」视野开阔便于全局规划，「紧跟模式」视角紧凑沉浸感拉满。
+- **多人实时对战**：基于 Go + Gorilla WebSocket 的房间制同场竞技，状态由后端权威 tick 推进（内置防双键逆行自杀、防头对头穿模、防食物饥荒与空闲房间自动回收）。
+- **5 种能量核心道具**：等离子核心 / 量子超晶 / 低温减速核 / 宙斯盾矩阵 / 奇点坍缩核，按蛇身长度加权刷新，兼具得分与战术博弈。
+- **护盾免死机制**：拾取宙斯盾矩阵可抵消一次致命碰撞（撞墙、自撞、与对手相撞均生效）。
+- **复古 8-bit 音效与动态 BGM**：进食、转向、开局与结束均有 8-bit 音效反馈，对局中自动演奏 Web Audio API 实时合成的背景旋律。
+- **全端操控与成就系统**：支持方向键 / `WASD` / 自定义键位与触屏滑动转向；单机模式内置 14 项成就及历史最高分统计。
+- **可配置与安全加固**：地图尺寸、tick 间隔、人数上限与允许 Origin 均可环境变量配置；后端具备 CSWSH Origin 校验、消息速率限制、类型化广播载荷优化与优雅关闭。
+
+---
 
 ## 🎮 游戏玩法
 
 ### 单机模式 🧍
 
-一个人，一条蛇，与自己的速度竞赛。
+一条机甲蝰蛇，一座全息天空竞技场，向极限长度与全场通关发起挑战。
 
 **操作方式：**
-- `↑` `↓` `←` `→` 或 `W` `A` `S` `D` — 改变蛇的移动方向（可在设置中切换/自定义按键）
-- `空格键` — 暂停/继续游戏
+- `↑` `↓` `←` `→` 或 `W` `A` `S` `D` — 改变蛇的移动方向（支持连续快速双拐输入队列，可在设置中切换/自定义键位）
+- `空格键` — 启动游戏、暂停或恢复作战
+- `Esc` — 打开/关闭设置、成就或指南面板
+- **触屏设备** — 在 3D 棋盘区域直接滑动即可转向
 
 **游戏规则：**
-- 吃到普通食物得 10 分，蛇身变长
-- 吃到特殊食物得 50 分（旋转发光的金色八面体）
-- 撞墙或撞到自己 — 游戏结束（若有护盾则抵消一次）
-- 游戏会记录你的当前分数和最高分，并解锁成就
+- 默认以 **6 节** 蛇身开局，吃到普通食物（等离子核心）得 **1 分** 并增长蛇身，填满棋盘即可达成 **全场通关**
+- 吃到特殊食物（量子超晶，旋转发光的金色八面体）得 **5 分**
+- 撞墙或撞到自己则本局结束（持有护盾时将自动抵消一次碰撞并消耗护盾）
+- 自动记录当前分数、历史最高分并解锁对应成就
 
 ### 多人模式 👥
 
-和朋友们同一个房间里一决高下。
+与好友接入同一个全息房间，展开实时同屏生存与积分对决。
 
 **玩法亮点：**
-- 所有玩家共享同一个房间、同一块地图
-- 蛇会自动持续前进，你只需要控制方向（MOVE 仅改变朝向，服务端游戏循环按 tick 推进全体蛇）
-- 房间状态由后端统一管理，保证公平性
+- 所有玩家共享同一个房间与地图，蛇按服务端 tick 自动持续前进，玩家只需精准控向
+- 房间状态由 Go 后端权威驱动并定时广播，确保联机公平性
 - 支持最多 4 人同场（可通过 `MAX_PLAYERS_PER_ROOM` 调整）
-- 头对头正面相撞**双双死亡**；撞到他人蛇身也会死亡（护盾可救一次）
-- 游戏结束后可以一键重新开始
+- 头对头正面相撞或对头交换穿模均判**双双淘汰**；撞击他人蛇身同样淘汰（护盾可抵消一次）
+- 对局结束后可一键「再来一局」快速重开
 
 **怎么开始：**
-1. 确保 Go 后端服务已启动
+1. 确保 Go 后端服务已启动（默认 `http://localhost:8081`）
 2. 多个浏览器窗口分别进入「多人模式」
-3. 使用相同的 `roomID` 进入同一个房间
-4. 每个玩家填写不同的 `playerID` 和 `playerName`
-5. 点击「开始游戏」（需至少 2 名玩家）
-6. 使用方向键控制，用空格键暂停
+3. 输入相同的 `房间 ID`
+4. 为每位玩家填写不同的 `玩家 ID` 和 `玩家昵称`，点击「接入全息战场」
+5. 房间内至少有 **2 名玩家** 后点击「开始对局」即可开战
 
-### 5 种能量核心道具 🍎
+### 5 种能量核心道具 ⚡
 
 | 能量核心 | 类型 | 效果 | 解锁条件（蛇长 ≥） |
 |------|------|------|---------------------|
 | 等离子核心 | `NORMAL` | +10 分（单机 +1），蛇身 +1 | — |
 | 量子超晶 | `SPECIAL` | +50 分（单机 +5），蛇身 +1 | — |
 | 低温减速核 | `SLOW` | +20 分（单机 +2），自身减速（联机隔 tick 移动）持续一段时间 | 4 |
-| 宙斯盾矩阵 | `SHIELD` | +30 分（单机 +3），获得一次性死亡免疫 | 5 |
+| 宙斯盾矩阵 | `SHIELD` | +30 分（单机 +3），获得一次性致命碰撞免疫 | 5 |
 | 奇点坍缩核 | `SHRINK` | +20 分（单机 +2），永久缩短蛇身（保底 3 节，不反弹） | 6 |
 
-刷新采用加权随机，高级食物仅当蛇身足够长时才有概率出现；前后端使用同一套刷新逻辑。
+刷新采用加权随机算法，高级能量核心仅在蛇身达到对应长度后解锁；前后端共用同一套刷新规则，且不会生成在已占用格点上。
+
+---
+
+## 🎨 游戏视觉亮点
+
+### 机甲蛇与全息竞技场
+
+- **程序化机甲蝰蛇**：大厅沿三维 Catmull-Rom 样条曲线排布鳞片，蛇头伴随呼吸与鼠标视差自然律动；对局时沿格点路径连续采样，每节陶瓷装甲沿局部切线转向，进食触发下颌咬合动画，护盾与减速分别呈现金色能量护罩与低温蓝色光环。
+- **高性能实例化渲染**：每条蛇的装甲鳞片、发光能量关节与接触阴影各自仅使用一次 `InstancedMesh` 批量绘制；场外 240 座赛博摩天楼同样共用一次实例化绘制并附带程序化点亮窗灯。
+- **GLSL 全息甲板**：自定义片元着色器清晰区分普通网格、每 5 格的分区主线与边缘警示灯带，提升空间距离判断。
+- **三档画质自适应**：
+  - **低画质**：关闭场外建筑、残影与粒子特效，优先极致流畅
+  - **中画质**：保留赛博都市天际线与霓虹残影
+  - **高画质**：完整开启粒子特效开关，设备像素比（DPR）上限控制在 `1.65`
+
+---
+
+## 📊 相机视角与模式详解
+
+### 视角类型
+
+| 视角 | 特点 |
+|------|------|
+| **01 等轴视角** | 经典立体斜角，兼顾全局视野与 3D 机甲细节 |
+| **02 俯视图** | 舒适模式一览完整棋盘，紧跟模式聚焦蛇头周边区域 |
+| **03 透视跟随** | 贴地低角度追逐视角，桌面端支持鼠标拖动环绕与滚轮缩放 |
+
+### 相机模式
+
+| 模式 | 特点 |
+|------|------|
+| **舒适模式** | 视野开阔，便于提前规划走位路线 |
+| **紧跟模式** | 镜头更贴近蛇头，沉浸感与速度感更强 |
+
+---
 
 ## 🗂️ 项目结构
 
-```
+```text
 snake-game/
-├── backend/                    # Go 后端服务
-│   ├── cmd/server/            # 服务入口
-│   │   └── main.go            # 主程序
-│   ├── internal/              # 内部业务逻辑
-│   │   ├── config/            # 配置管理
-│   │   ├── handlers/         # HTTP 处理器
-│   │   ├── models/            # 数据模型
-│   │   └── services/         # 业务服务（含 WebSocket）
-│   ├── go.mod                # Go 依赖管理
-│   └── Dockerfile            # Docker 镜像构建
+├── backend/                          # Go 后端服务
+│   ├── cmd/server/
+│   │   └── main.go                   # 服务入口、静态托管与优雅关闭
+│   ├── e2e/
+│   │   └── backend_e2e_test.go       # HTTP + WebSocket 端到端集成测试
+│   ├── internal/
+│   │   ├── config/                   # 环境变量配置与非法值兜底
+│   │   ├── handlers/                 # HTTP / WebSocket 处理器、限流与基准测试
+│   │   ├── models/                   # 蛇、房间、食物模型与刷新算法
+│   │   └── services/                 # 游戏主循环、碰撞裁决、房间管理与基准测试
+│   ├── go.mod                        # Go 依赖管理
+│   └── Dockerfile                    # 后端镜像构建
 │
-├── frontend/                  # React 前端应用
+├── frontend/                         # React + Three.js 前端应用
+│   ├── e2e/
+│   │   └── app.spec.ts               # Playwright 端到端测试
+│   ├── public/sounds/                # 8-bit 复古音效文件（wav）
 │   ├── src/
-│   │   ├── components/        # React 组件
-│   │   │   ├── Common/       # 通用组件
-│   │   │   │   ├── Button.tsx
-│   │   │   │   ├── ControlPanel.tsx
-│   │   │   │   ├── ScoreBoard.tsx
-│   │   │   │   └── ViewSwitcher.tsx
-│   │   │   ├── Game/         # 游戏核心组件
-│   │   │   │   ├── CameraController.tsx    # 智能相机控制器
-│   │   │   │   ├── CameraModeSelector.tsx  # 相机模式切换
-│   │   │   │   ├── CyberArenaEnvironment.tsx # 赛博天际线、悬浮星环与光流
-│   │   │   │   ├── DynamicLighting.tsx     # 3点光照与程序化环境反射
-│   │   │   │   ├── GameUI.tsx             # 多人游戏主界面
-│   │   │   │   ├── MultiViewBoard.tsx     # 主3D视口 + 战术雷达布局
-│   │   │   │   ├── ParticleEffect.tsx     # 吃食物火花与全息冲击波环
-│   │   │   │   ├── SnakeTrail.tsx         # 固定对象池 Tron 霓虹残影
-│   │   │   │   ├── TacticalRadar.tsx      # 零 WebGL 开销 2D 战术雷达
-│   │   │   │   ├── ThreeJSFloor.tsx       # GLSL 全息赛博甲板与力场墙
-│   │   │   │   ├── ThreeJSFood.tsx        # 5 种科幻能量核心 3D 模型
-│   │   │   │   ├── ThreeJSGameBoard.tsx   # 主 3D 游戏画布
-│   │   │   │   └── ThreeJSSnake.tsx       # 60 FPS 插值赛博机甲蛇
-│   │   │   ├── ErrorBoundary.tsx
-│   │   │   └── SinglePlayerGame.tsx       # 单机游戏
-│   │   ├── hooks/             # React 自定义 Hooks
-│   │   ├── services/          # 服务层
-│   │   │   ├── api.ts        # HTTP & WebSocket API
-│   │   │   └── soundManager.ts  # 音效管理器
-│   │   ├── store/             # 状态管理
-│   │   ├── types/             # TypeScript 类型定义
-│   │   ├── utils/             # 工具函数
-│   │   ├── App.tsx            # 应用主入口
-│   │   └── main.tsx           # React 挂载点
-│   ├── public/                # 静态资源
-│   │   └── sounds/            # 8-bit 音效文件
-│   │       ├── eat_normal.wav
-│   │       ├── eat_special.wav
-│   │       ├── game_over.wav
-│   │       └── game_start.wav
-│   ├── package.json           # npm 依赖
-│   ├── vite.config.ts         # Vite 配置
-│   ├── tailwind.config.js     # Tailwind CSS 配置
-│   └── Dockerfile            # Docker 镜像构建
+│   │   ├── components/
+│   │   │   ├── Common/               # Arcade UI 控件、设置/成就/指南面板等
+│   │   │   ├── Game/
+│   │   │   │   ├── CameraController.tsx      # 三视角与双模式智能相机
+│   │   │   │   ├── CameraModeSelector.tsx    # 舒适/紧跟模式切换
+│   │   │   │   ├── CyberArenaEnvironment.tsx # 240 座实例化城市与程序化窗灯
+│   │   │   │   ├── DynamicLighting.tsx       # 三点光照与程序化环境反射
+│   │   │   │   ├── GameUI.tsx                # 多人实时对战界面
+│   │   │   │   ├── MultiViewBoard.tsx        # 视角切换与触屏滑动控制
+│   │   │   │   ├── ParticleEffect.tsx        # 进食火花与全息冲击波环
+│   │   │   │   ├── Showroom.tsx              # 大厅 3D 机甲展厅
+│   │   │   │   ├── SnakeTrail.tsx            # 固定对象池霓虹残影
+│   │   │   │   ├── TacticalRadar.tsx         # 零 WebGL 开销 2D SVG 战术雷达
+│   │   │   │   ├── ThreeJSFloor.tsx          # GLSL 全息赛博甲板与力场边墙
+│   │   │   │   ├── ThreeJSFood.tsx           # 5 种能量核心 3D 模型
+│   │   │   │   ├── ThreeJSGameBoard.tsx      # 主 3D 游戏画布
+│   │   │   │   ├── ThreeJSSnake.tsx          # 蛇身插值、残影与状态特效
+│   │   │   │   ├── Viper.tsx                 # 机甲蛇头动画与实例化鳞片
+│   │   │   │   └── viperGeometry.ts          # 参数化装甲与截面几何生成
+│   │   │   ├── ErrorBoundary.tsx             # 错误边界保护
+│   │   │   └── SinglePlayerGame.tsx          # 单机模式主界面
+│   │   ├── hooks/                    # 键盘输入等自定义 Hooks
+│   │   ├── services/                 # HTTP / WebSocket 客户端与音效管理
+│   │   ├── store/                    # Zustand 游戏状态与设置/成就 Store
+│   │   ├── test/                     # Vitest 单元测试套件
+│   │   ├── types/                    # TypeScript 类型定义
+│   │   ├── utils/                    # 涂装（livery）、单机引擎（singlePlayer）、方向工具
+│   │   ├── arcade.css                # 大厅与街机风格样式
+│   │   ├── arena.css                 # 竞技场与 HUD 布局样式
+│   │   ├── App.tsx                   # 路由、大厅展厅与联机入口
+│   │   └── main.tsx                  # 应用挂载入口
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── playwright.config.ts
+│   └── Dockerfile
 │
-├── docker-compose.yml         # Docker Compose 编排
-├── README.md                  # 项目说明（本文档）
-├── STARTUP_GUIDE.md          # 详细启动指南
-└── TEST_GUIDE.md             # 测试指南
+├── docs/
+│   ├── images/                       # README 实机效果图
+│   ├── 3d-effect-enhancement.md      # 3D 效果演进说明
+│   ├── food-system-enhancement.md    # 食物系统设计文档
+│   └── ui-ux-improvements.md         # UI/UX 优化记录
+├── docker-compose.yml                # Docker Compose 一键编排
+├── README.md                         # 项目说明（本文档）
+├── STARTUP_GUIDE.md                  # 详细启动指南
+└── TEST_GUIDE.md                     # 测试指南
 ```
+
+---
 
 ## 🛠️ 技术栈
 
 ### 后端
 | 技术 | 用途 |
 |------|------|
-| Go 1.21 | 核心编程语言 |
-| Gin | HTTP Web 框架 |
-| `github.com/gorilla/websocket` | WebSocket 通信 |
-| Docker | 容器化部署 |
+| Go 1.21 | 核心编程语言与高并发游戏循环 |
+| Gin | HTTP Web 框架与静态资源托管 |
+| `github.com/gorilla/websocket` | 实时双向 WebSocket 通信 |
+| Docker | 容器化构建与部署 |
 
 ### 前端
 | 技术 | 用途 |
 |------|------|
-| React 18 | UI 框架 |
-| TypeScript | 类型安全 |
-| Vite | 构建工具 |
-| Three.js | 3D 渲染引擎 |
-| @react-three/fiber | React + Three.js 集成 |
-| @react-three/drei | Three.js 辅助组件库 |
-| Tailwind CSS | 样式框架 |
-| Zustand | 状态管理 |
-| React Router | 路由管理 |
-| Vitest + Playwright | 单元测试 + E2E 测试 |
+| React 18 + TypeScript | 组件化 UI 与类型安全 |
+| Vite 4 | 极速开发构建与代理 |
+| Three.js + `@react-three/fiber` + `@react-three/drei` | 3D 渲染、程序化几何与着色器 |
+| Tailwind CSS + 自定义赛博 CSS | 界面样式与主题变量 |
+| Zustand + React Router | 状态管理、持久化与前端路由 |
+| Vitest + Playwright | 单元测试与浏览器端到端测试 |
+
+---
 
 ## 🚀 快速开始
 
 ### 方式一：本地开发（推荐）
 
-1. **启动后端**
+1. **启动 Go 后端**
 ```bash
 cd backend
 go run ./cmd/server
 ```
+默认监听 `http://localhost:8081`（健康检查：`http://localhost:8081/health`）。
 
-2. **启动前端**
+2. **启动 React 前端**
 ```bash
 cd frontend
 npm install
 npm run dev -- --host
 ```
+访问 `http://localhost:5173`：
+- **单机模式**：无需后端即可直接游玩
+- **多人模式**：通过 Vite 自动代理 `/api` 与 `/ws` 到 `localhost:8081`，多开窗口输入相同房间 ID 即可联机
 
-3. **打开浏览器**
-- 单机模式：直接开始玩
-- 多人模式：用相同 roomID 多开窗口一起玩
-
-### 方式二：Docker 部署
+### 方式二：Docker Compose 部署
 
 ```bash
 docker-compose up --build -d
 ```
 
-访问：
-- 前端：http://localhost
+访问地址：
+- 前端入口：http://localhost
 - 后端健康检查：http://localhost:8081/health
 
-> 前端镜像采用多阶段构建（构建阶段 `npm run build`，运行阶段 nginx 托管），后端在 release 模式下可选地内嵌并托管前端 `dist/`。
+> 前端镜像采用多阶段构建（构建阶段 `npm run build`，运行阶段 Nginx 托管）；后端在检测到 `../frontend/dist` 时也会自动托管 `/assets`、`/sounds` 与 `/static`。
+
+---
 
 ## ⚙️ 配置（环境变量）
 
-后端通过环境变量配置运行参数，均有默认值，开箱即用：
+后端所有运行参数均提供开箱即用的默认值：
 
 | 环境变量 | 默认值 | 说明 |
 |---------|--------|------|
@@ -209,11 +293,11 @@ docker-compose up --build -d
 | `MAX_PLAYERS_PER_ROOM` | `4` | 单房间最大玩家数 |
 | `MAP_WIDTH` | `20` | 地图宽度（格） |
 | `MAP_HEIGHT` | `15` | 地图高度（格） |
-| `ALLOWED_ORIGINS` | `localhost:5173,localhost:8081,localhost:80` | 允许的 WebSocket Origin（逗号分隔，CSWSH 防护） |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:8081,http://localhost:80` | 允许的 WebSocket Origin（逗号分隔，CSWSH 防护） |
 
-数值型变量若填了 0、负数或无法解析的值，会回落到默认值并打印一条警告日志，不会导致启动崩溃。
+数值型变量若设置为 0、负数或非法字符串，会自动回落默认值并打印日志，避免进程启动异常。生产环境前端可通过 `VITE_WS_URL` 自定义 WebSocket 接入地址。
 
-前端开发态通过 Vite 代理 `/api` 与 `/ws` 到 `localhost:8081`；生产态用 `VITE_WS_URL` 指定 WebSocket 地址。
+---
 
 ## 📡 API 接口
 
@@ -221,27 +305,25 @@ docker-compose up --build -d
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/rooms` | 获取所有房间 |
-| POST | `/api/rooms` | 创建新房间（等待 WebSocket 玩家加入） |
-| GET | `/health` | 健康检查 |
-
-玩家只能通过 WebSocket 加入房间（见下）。
+| GET | `/api/rooms` | 获取当前所有房间快照 |
+| POST | `/api/rooms` | 创建新房间（等待玩家经 WebSocket 加入） |
+| GET | `/health` | 服务健康检查 |
 
 ### WebSocket 连接
 
-```
+```text
 ws://localhost:8081/ws?room_id=xxx&player_id=xxx&player_name=xxx
 ```
 
-### 消息类型
+### 消息协议
 
 **客户端 → 服务端：**
 ```json
-{ "type": "PING" }                      // 心跳探测，服务端回 PONG
-{ "type": "MOVE", "data": "UP" }        // 改变方向（仅朝向，不直接移动）
-{ "type": "START_GAME" }                // 开始游戏（需 ≥2 名玩家）
-{ "type": "PAUSE" }                     // 暂停
-{ "type": "RESUME" }                    // 继续
+{ "type": "PING" }                      // 心跳探测，服务端回复 PONG
+{ "type": "MOVE", "data": "UP" }        // 改变朝向（白名单校验，不触发即时全量广播）
+{ "type": "START_GAME" }                // 开始对局（需至少 2 名玩家）
+{ "type": "PAUSE" }                     // 暂停对局
+{ "type": "RESUME" }                    // 恢复对局
 { "type": "RESTART_GAME" }              // 重新开始
 { "type": "LEAVE" }                     // 离开房间
 ```
@@ -251,9 +333,9 @@ ws://localhost:8081/ws?room_id=xxx&player_id=xxx&player_name=xxx
 {
   "type": "GAME_STATE",
   "data": {
-    "id": "room-1",
-    "room_id": "room-1",
-    "name": "room-1",
+    "id": "neon-arena",
+    "room_id": "neon-arena",
+    "name": "neon-arena",
     "game_state": "PLAYING",
     "players": [...],
     "foods": [...],
@@ -263,98 +345,68 @@ ws://localhost:8081/ws?room_id=xxx&player_id=xxx&player_name=xxx
   }
 }
 { "type": "PONG", "data": "pong" }       // 心跳响应
-{ "type": "ERROR", "data": "..." }       // 错误信息
+{ "type": "ERROR", "data": "..." }       // 错误提示（如人数不足、状态切换冷却中）
 ```
 
-## 🎨 游戏视觉亮点
-
-### 赛博机甲蛇（60 FPS 平滑插值）
-- 深色钛合金装甲壳体 + 随方向平滑旋转的环绕式霓虹 LED 战术目镜与后掠稳定鳍
-- 贯穿背脊的动态生物电能量脉冲、段间发光关节、收束尾部推进器
-- 护盾状态呈现双层反向旋转的六边形全息能量穹顶，减速状态显示低温力场光环
-- 60 FPS 连续坐标与偏航角插值，彻底告别离散格子跳动
-
-### 全息天空竞技场与能量核心
-- **全息甲板与力场墙**：自定义 GLSL 渲染中央反应堆徽记、主/次电路网格、雷达扫描扇面与扫描线激光护盾墙
-- **环绕赛博都市**：`InstancedMesh` 渲染 96 座霓虹天际线摩天楼、双层悬浮轨道星环、反重力反应堆与升腾数据光流
-- **5 种科幻能量核心**：等离子核心、量子超晶、低温减速核、宙斯盾矩阵、奇点坍缩核，均配地面全息定位环与陀螺仪自转动画
-
-### 光照与粒子特效
-- `ACESFilmicToneMapping` 色调映射 + `@react-three/drei` 程序化 `<Environment>` / `<Lightformer>` 金属反射
-- 主光平滑跟随焦点蛇、环绕青色轮廓光、深空星场与悬浮数据微粒
-- 收集食物自动触发 3D 霓虹火花爆发与地面扩散全息冲击波环
-
-### 智能相机
-- 预判蛇的移动方向，相机提前转向
-- 自动计算与最近食物的距离，相机视角微妙向食物倾斜
-- 根据蛇身长度动态调整视野范围
-- 平滑阻尼，镜头移动如丝般顺滑
+---
 
 ## 🔊 音效系统
 
-所有音效采用 8-bit 复古风格，使用 Python + NumPy 生成：
+音效采用 8-bit 复古风格，搭配 Web Audio API 实时合成的背景音乐：
 
 | 音效 | 文件 | 触发条件 |
 |------|------|----------|
-| 开始游戏 | `game_start.wav` | 点击开始按钮 |
-| 普通食物 | `eat_normal.wav` | 吃到粉红苹果 |
-| 特殊食物 | `eat_special.wav` | 吃到金色食物 |
-| 游戏结束 | `game_over.wav` | 撞墙或自撞 |
+| 开始游戏 | `game_start.wav` | 点击开始对局 |
+| 普通食物 | `eat_normal.wav` | 拾取等离子核心（普通食物） |
+| 特殊食物 | `eat_special.wav` | 拾取量子超晶及特殊能量核心 |
+| 游戏结束 | `game_over.wav` | 碰撞淘汰 / 本局结束 |
 
 **背景音乐：**
-- 使用 Web Audio API 实时合成
-- 轻快的 8-bit 循环旋律
-- 游戏暂停时自动停止
-- 游戏进行中持续播放
+- 使用 Web Audio API 实时合成轻快的 8-bit 循环旋律
+- 对局进行中自动播放，暂停、结束或离开房间时自动停止
 
-## 📊 相机模式详解
+---
 
-### 视角类型
+## 🔒 安全、稳定性与性能优化
 
-| 视角 | 特点 |
-|------|------|
-| **俯视图** | 完全垂直向下，适合全局规划 |
-| **等轴视角** | 经典游戏视角，平衡全局与细节 |
-| **透视跟随** | 低角度沉浸视角，有立体纵深感 |
+后端针对多人实时对战场景做了全面加固与热路径优化：
 
-### 相机模式
+- **WebSocket Origin 校验**：基于 `ALLOWED_ORIGINS` 白名单防止跨站 WebSocket 劫持（CSWSH）；无 Origin 头的非浏览器客户端放行。
+- **消息限流与明确反馈**：`MOVE` 每秒上限 10 次；`START/RESTART/PAUSE/RESUME` 冷却 1 秒并在冷却期内返回一次性错误提示，开局不足 2 人时也会显式告知前端。
+- **类型化广播载荷与写泵隔离**：热路径使用强类型 `gameStatePayload` 减少 JSON 序列化分配；每个连接由独立 `writePump` 串行写出（30s Ping / 60s 读超时），慢客户端丢帧不阻塞房间内其他玩家。
+- **幂等连接清理与循环防串扰**：所有退出路径经幂等 `closeClient` 回收并按 `snake.ID` 精准控制/清理；游戏循环校验当前注册的取消句柄，彻底杜绝暂停/重开后的旧循环误推进。
+- **单趟碰撞索引与规则健壮性**：使用单趟碰撞哈希表统一裁决撞墙、自撞、头对头与交换穿模；缩短道具采用独立 `targetLen` 防反弹；食物刷新统一经 `SpawnFood` 处理且杜绝刷入蛇身。
+- **生产托管完善**：Go 服务端同时托管 `/assets`、`/sounds` 与 `/static`，未知 `/api/*` 路径返回 `404 JSON`。
 
-| 模式 | 特点 |
-|------|------|
-| **舒适模式** | 视野开阔，适合初学者 |
-| **紧跟模式** | 视野较紧，沉浸感更强 |
+---
 
-## 🔒 安全与稳定性
+## 🧪 测试与基准评估
 
-后端针对多人对战场景做了多项加固：
-
-- **WebSocket Origin 校验**：基于 `ALLOWED_ORIGINS` 白名单校验连接来源，防止跨站 WebSocket 劫持（CSWSH）；无 Origin 头的非浏览器客户端放行。
-- **消息速率限制**：MOVE 消息每秒上限 10 次；START/RESTART/PAUSE/RESUME 状态变更冷却 1 秒，防止洪水攻击与状态抖动。
-- **写泵 + 缓冲通道**：每个连接由独立 `writePump` 串行化写操作，带 30s Ping / 60s 读超时；慢客户端的广播帧会被丢弃而非阻塞，单卡顿连接不会冻结整个房间。
-- **连接生命周期管理**：加入房间失败 / LEAVE / 读错误等所有退出路径都经幂等 `closeClient` 清理，杜绝连接泄漏。
-- **状态快照防竞态**：广播与 REST 序列化使用锁内深拷贝快照，避免与游戏循环并发修改切片导致的 panic。
-- **游戏规则健壮性**：防同一 tick 双按键 180° 逆行自杀、缩短食物使用独立 `targetLen` 避免反弹变长、重开对局彻底清空护盾/减速 Buff、对头交换穿模碰撞检测、空位颜色/出生点复用、食物耗尽立即补刷。
-- **生产托管修复**：Go 服务端同时托管 Vite 构建产物的 `/assets` 与 `/static`，未知 `/api/*` 路径返回 `404 JSON`。
-
-## 🧪 测试
-
-| 层级 | 工具 | 范围 |
-|------|------|------|
+| 层级 | 工具 | 覆盖范围 |
+|------|------|----------|
 | 后端单元测试 | `go test` | 蛇移动、碰撞裁决、食物生成、护盾/减速、房间管理、连接生命周期、速率限制 |
-| 后端竞态 | `go test -race` | 并发读写、广播快照 |
-| 后端 E2E | `go test`（`e2e/`） | 真实 HTTP + WebSocket 握手与 PONG 流程 |
-| 前端单元测试 | Vitest + happy-dom | store 逻辑、类型守卫、组件渲染、WS 生命周期 |
-| 前端 E2E | Playwright | 构建后的端到端 UI 流程 |
+| 后端竞态检测 | `go test -race` | 并发读写、广播快照与循环关闭 |
+| 后端 E2E | `go test`（`backend/e2e/`） | 真实 HTTP + WebSocket 握手、PONG、双人开局、暂停与离场结算 |
+| 后端性能基准 | `go test -bench` | 四条 40 节蛇的移动/碰撞热路径与房间广播编码入队开销 |
+| 前端单元测试 | Vitest + happy-dom | 机甲几何、单机引擎、转向队列、计时及按键、存储恢复、组件渲染与 WS 生命周期 |
+| 前端 E2E | Playwright | 生产构建后的完整端到端 UI 流程 |
 
 ```bash
-# 后端
+# 后端检查、测试与竞态检测
 cd backend && go vet ./... && go test ./... && go test -race ./...
 
-# 前端
+# 后端性能基准（热路径与广播）
+cd backend && go test -run '^$' -bench . -benchmem ./internal/services ./internal/handlers
+
+# 前端静态检查、单元测试与生产构建
 cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build
 ```
 
-CI（`.github/workflows/ci-cd.yml`）在每次 push/PR 时执行上述检查，通过后构建并推送 Docker 镜像至 GHCR，再部署到自托管 runner。
+在 `frontend` 目录执行 `npx playwright install chromium` 后，可运行 `npm run test:e2e` 验证生产构建；如已安装 Chrome，可设置 `PLAYWRIGHT_CHANNEL=chrome` 直接使用系统浏览器。
+
+CI（[ci-cd.yml](.github/workflows/ci-cd.yml)）在每次 push/PR 时自动执行前后端检查，通过后构建并推送 Docker 镜像至 GHCR。
+
+---
 
 ## 🤝 贡献指南
 
@@ -366,4 +418,8 @@ MIT License
 
 ---
 
-**开始你的 3D 贪吃蛇冒险吧！** 🐍🎮✨
+<div align="center">
+
+**引擎已就绪——开启你的 3D 赛博机甲贪吃蛇冒险吧！** 🐍🎮✨
+
+</div>

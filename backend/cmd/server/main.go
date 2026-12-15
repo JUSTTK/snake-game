@@ -34,6 +34,7 @@ func setupFrontendRoutes(r *gin.Engine) {
 	}
 
 	r.Static("/assets", filepath.Join(distPath, "assets"))
+	r.Static("/sounds", filepath.Join(distPath, "sounds"))
 	r.Static("/static", distPath)
 	r.StaticFile("/", indexPath)
 	r.NoRoute(func(c *gin.Context) {

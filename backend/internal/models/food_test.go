@@ -18,6 +18,34 @@ func TestNewFood(t *testing.T) {
 	}
 }
 
+func TestFoodSpawnCrowdedBoard(t *testing.T) {
+	size := Point{X: 20, Y: 15}
+	last := Point{X: 19, Y: 14}
+	var occupied []Point
+	for y := 0; y < size.Y; y++ {
+		for x := 0; x < size.X; x++ {
+			if p := (Point{X: x, Y: y}); p != last {
+				occupied = append(occupied, p)
+			}
+		}
+	}
+	// Overlapping segments are possible after a shield saves a snake.
+	occupied = append(occupied, occupied[0])
+	for _, generate := range []func([]Point) *Food{
+		func(points []Point) *Food { return GenerateRandomFoodWithSnakeLen(size, points, 20) },
+		func(points []Point) *Food {
+			return GenerateRandomFoodAvoidProximity(size, points, []Point{{X: 18, Y: 14}}, 3)
+		},
+	} {
+		if food := generate(occupied); food == nil || food.Pos != last {
+			t.Fatalf("expected food in last free cell %v, got %#v", last, food)
+		}
+		if food := generate(append(occupied, last)); food != nil {
+			t.Fatalf("food spawned on a full board at %v", food.Pos)
+		}
+	}
+}
+
 func TestGenerateRandomFood(t *testing.T) {
 	mapSize := Point{X: 20, Y: 15}
 	occupied := []Point{{X: 0, Y: 0}}

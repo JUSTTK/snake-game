@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { PerspectiveCamera } from '@react-three/drei';
+import React, { useMemo, useRef } from 'react';
+import { OrbitControls } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
@@ -8,19 +8,14 @@ export type CameraMode = 'tight' | 'comfort';
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const VIEW_MODES: ViewMode[] = ['isometric', 'top', 'perspective'];
-
 // eslint-disable-next-line react-refresh/only-export-components
 export const VIEW_MODE_LABELS: Record<ViewMode, string> = {
   top: '俯视图',
   isometric: '等轴视角',
   perspective: '透视跟随',
 };
-
 // eslint-disable-next-line react-refresh/only-export-components
-export const CAMERA_MODE_LABELS: Record<CameraMode, string> = {
-  tight: '紧跟模式',
-  comfort: '舒适模式',
-};
+export const CAMERA_MODE_LABELS: Record<CameraMode, string> = { tight: '紧跟模式', comfort: '舒适模式' };
 
 interface CameraControllerProps {
   width: number;
@@ -30,63 +25,8 @@ interface CameraControllerProps {
   cameraMode: CameraMode;
   focusPoint: [number, number, number];
   visibleSpan: number;
+  allowOrbitControls?: boolean;
 }
-
-const FOLLOW_DAMPING: Record<CameraMode, Record<ViewMode, number>> = {
-  tight: {
-    top: 20,
-    isometric: 17,
-    perspective: 15,
-  },
-  comfort: {
-    top: 10,
-    isometric: 8,
-    perspective: 7,
-  },
-};
-
-const getDesiredCameraState = (
-  viewMode: ViewMode,
-  cameraMode: CameraMode,
-  focusPoint: [number, number, number],
-  visibleSpan: number
-) => {
-  const [x, , z] = focusPoint;
-  const span = Math.max(visibleSpan, 6);
-  const comfortScale = cameraMode === 'comfort' ? 1.08 : 0.96;
-
-  switch (viewMode) {
-    case 'top':
-      return {
-        position: new THREE.Vector3(x, span * (cameraMode === 'comfort' ? 1.56 : 1.36), z + 0.18),
-        target: new THREE.Vector3(x, 0, z),
-        up: new THREE.Vector3(0, 0, -1),
-        fov: cameraMode === 'comfort' ? 31 : 29,
-      };
-    case 'isometric':
-      return {
-        position: new THREE.Vector3(
-          x - span * 0.82 * comfortScale,
-          span * (cameraMode === 'comfort' ? 1.12 : 1.04),
-          z - span * 0.74 * comfortScale
-        ),
-        target: new THREE.Vector3(x, 0.14, z),
-        up: new THREE.Vector3(0, 1, 0),
-        fov: cameraMode === 'comfort' ? 40 : 37,
-      };
-    case 'perspective':
-      return {
-        position: new THREE.Vector3(
-          x,
-          span * (cameraMode === 'comfort' ? 0.98 : 0.84),
-          z + span * (cameraMode === 'comfort' ? 1.22 : 1.02)
-        ),
-        target: new THREE.Vector3(x, 0.22, z),
-        up: new THREE.Vector3(0, 1, 0),
-        fov: cameraMode === 'comfort' ? 47 : 43,
-      };
-  }
-};
 
 export const CameraController: React.FC<CameraControllerProps> = ({
   width,
@@ -96,68 +36,72 @@ export const CameraController: React.FC<CameraControllerProps> = ({
   cameraMode,
   focusPoint,
   visibleSpan,
+  allowOrbitControls,
 }) => {
-  const cameraRef = useRef<THREE.PerspectiveCamera>(null);
-  const lookTargetRef = useRef(new THREE.Vector3());
-  const lastViewModeRef = useRef<ViewMode | null>(null);
-  const desiredState = useMemo(
-    () => getDesiredCameraState(viewMode, cameraMode, focusPoint, visibleSpan),
-    [cameraMode, focusPoint, viewMode, visibleSpan]
+  const controls = useRef<React.ElementRef<typeof OrbitControls>>(null);
+  const lastMode = useRef<ViewMode>();
+  const lastZoom = useRef<CameraMode>();
+  const scratch = useMemo(
+    () => ({
+      look: new THREE.Vector3(),
+      desired: new THREE.Vector3(),
+      offset: new THREE.Vector3(),
+      start: new THREE.Vector3(),
+    }),
+    []
   );
-
-  const boardWidth = width * cellSize;
-  const boardHeight = height * cellSize;
-  const longestEdge = Math.max(boardWidth, boardHeight);
-
-  useEffect(() => {
-    if (!cameraRef.current) {
-      return;
+  const orbit = viewMode === 'perspective' && allowOrbitControls;
+  useFrame(({ camera, size }, delta) => {
+    if (!(camera instanceof THREE.PerspectiveCamera)) return;
+    const { look, desired, offset, start } = scratch;
+    const changed = lastMode.current !== viewMode;
+    const tight = cameraMode === 'tight';
+    const map = viewMode === 'top' && !tight;
+    const aspect = size.width / Math.max(1, size.height);
+    const alpha = changed ? 1 : 1 - Math.exp(-Math.min(0.1, delta) * (tight ? 16 : 8));
+    const fov = viewMode === 'perspective' ? 42 : 34;
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
     }
-
-    const hasViewModeChanged = lastViewModeRef.current !== viewMode;
-    if (!lastViewModeRef.current || hasViewModeChanged) {
-      cameraRef.current.position.copy(desiredState.position);
-      cameraRef.current.up.copy(desiredState.up);
-      cameraRef.current.fov = desiredState.fov;
-      lookTargetRef.current.copy(desiredState.target);
-      cameraRef.current.lookAt(lookTargetRef.current);
-      cameraRef.current.updateProjectionMatrix();
+    // Leave the camera toolbar outside the playable rectangle on the overview.
+    const toolbar = Math.min(0.22, 68 / size.height);
+    const span = map
+      ? cellSize * Math.max((height + 1.6) / (1 - toolbar), (width + 1.6) / aspect)
+      : visibleSpan / Math.min(1, Math.max(0.5, aspect * 0.93));
+    const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(fov * 0.5)));
+    if (map) desired.set(width * cellSize * 0.5, 0, height * cellSize * 0.5 - span * toolbar * 0.5);
+    else desired.fromArray(focusPoint);
+    start.copy(look);
+    look.lerp(desired, alpha);
+    if (orbit && !changed && lastZoom.current === cameraMode && controls.current) {
+      // Translate the orbit pivot and camera as a pair. Retain user zoom and yaw.
+      camera.position.add(look).sub(start);
+      controls.current.target.copy(look);
+    } else {
+      if (viewMode === 'top') offset.set(0, 1, 0.0001);
+      else if (viewMode === 'perspective') offset.set(-0.2, 0.51, 1);
+      else offset.set(-0.49, 1.19, 1);
+      offset.setLength(distance).add(look);
+      if (changed || orbit) camera.position.copy(offset);
+      else camera.position.lerp(offset, alpha);
+      camera.lookAt(look);
+      if (controls.current) controls.current.target.copy(look);
     }
+    lastZoom.current = cameraMode;
+    lastMode.current = viewMode;
+  }, -3);
 
-    lastViewModeRef.current = viewMode;
-  }, [desiredState, viewMode]);
-
-  useFrame((_, delta) => {
-    if (!cameraRef.current) {
-      return;
-    }
-
-    const damping = FOLLOW_DAMPING[cameraMode][viewMode];
-    const smoothing = 1 - Math.exp(-Math.min(delta, 0.05) * damping);
-
-    cameraRef.current.position.lerp(desiredState.position, smoothing);
-    cameraRef.current.up.lerp(desiredState.up, smoothing).normalize();
-    lookTargetRef.current.lerp(desiredState.target, smoothing);
-    const nextFov = THREE.MathUtils.lerp(
-      cameraRef.current.fov,
-      desiredState.fov,
-      smoothing
-    );
-    cameraRef.current.lookAt(lookTargetRef.current);
-    if (Math.abs(nextFov - cameraRef.current.fov) > 0.01) {
-      cameraRef.current.fov = nextFov;
-      cameraRef.current.updateProjectionMatrix();
-    }
-  });
-
-  return (
-    <PerspectiveCamera
-      ref={cameraRef}
-      makeDefault
-      position={desiredState.position}
-      fov={desiredState.fov}
-      near={0.1}
-      far={Math.max(500, longestEdge * 8)}
+  return orbit ? (
+    <OrbitControls
+      ref={controls}
+      enableDamping
+      dampingFactor={0.09}
+      enablePan={false}
+      minDistance={cellSize * 4}
+      maxDistance={cellSize * Math.max(width, height) * 3}
+      maxPolarAngle={Math.PI * 0.45}
+      rotateSpeed={0.46}
     />
-  );
+  ) : null;
 };

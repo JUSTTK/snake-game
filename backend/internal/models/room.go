@@ -1,8 +1,8 @@
 package models
 
 import (
-	"time"
 	"github.com/google/uuid"
+	"time"
 )
 
 type GameState string
@@ -15,16 +15,16 @@ const (
 )
 
 type Room struct {
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	GameState     GameState   `json:"game_state"`
-	Players       []*Snake    `json:"players"`
-	Foods         []*Food     `json:"foods"`
-	MapSize       Point       `json:"map_size"`
-	CreatedAt     time.Time   `json:"created_at"`
-	UpdatedAt     time.Time   `json:"updated_at"`
-	GameStartTime *time.Time  `json:"game_start_time"`
-	GameEndTime   *time.Time  `json:"game_end_time"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	GameState     GameState  `json:"game_state"`
+	Players       []*Snake   `json:"players"`
+	Foods         []*Food    `json:"foods"`
+	MapSize       Point      `json:"map_size"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	GameStartTime *time.Time `json:"game_start_time"`
+	GameEndTime   *time.Time `json:"game_end_time"`
 }
 
 func NewRoom(name string, mapWidth, mapHeight int) *Room {
@@ -125,12 +125,17 @@ func (r *Room) GetAlivePlayers() []*Snake {
 }
 
 func (r *Room) CheckGameOver() bool {
-	alivePlayers := r.GetAlivePlayers()
-	if len(alivePlayers) <= 1 {
-		r.GameState = Finished
-		r.GameEndTime = new(time.Time)
-		*r.GameEndTime = time.Now()
-		return true
+	alive := 0
+	for _, player := range r.Players {
+		if player.Alive {
+			alive++
+			if alive > 1 {
+				return false
+			}
+		}
 	}
-	return false
+	r.GameState = Finished
+	now := time.Now()
+	r.GameEndTime = &now
+	return true
 }

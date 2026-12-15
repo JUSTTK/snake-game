@@ -219,19 +219,53 @@ func TestGameService_Shutdown(t *testing.T) {
 
 	gs.Shutdown()
 
-	gs.loopMutex.RLock()
+	gs.roomMutex.RLock()
 	remaining := len(gs.gameLoopCancellers)
-	gs.loopMutex.RUnlock()
+	gs.roomMutex.RUnlock()
 	if remaining != 0 {
 		t.Errorf("expected all game loops stopped, got %d remaining", remaining)
 	}
 
 	// Idempotent: a second call (e.g. a repeated signal) must not panic.
 	gs.Shutdown()
+	if gs.RestartGame(room.ID) && gs.StartGame(room.ID) {
+		t.Fatal("shutdown allowed a new game loop")
+	}
+}
+
+func TestGameLoopDiscardStaleTickAfterResume(t *testing.T) {
+	cfg := config.Load()
+	cfg.GameUpdateInterval = 60000 // manually dispatch a single tick
+	gs := NewGameService(cfg)
+	defer gs.Shutdown()
+	room := gs.CreateRoom("stale-tick")
+	a, _ := gs.AddPlayerToRoom(room.ID, "a", "A")
+	b, _ := gs.AddPlayerToRoom(room.ID, "b", "B")
+	if !gs.StartGame(room.ID) {
+		t.Fatal("game did not start")
+	}
+	stale := gs.gameLoopCancellers[room.ID]
+	if !gs.PauseGame(room.ID) || !gs.ResumeGame(room.ID) {
+		t.Fatal("pause and resume failed")
+	}
+	current := gs.gameLoopCancellers[room.ID]
+	head := a.Body[0]
+	if !gs.updateGameState(room.ID, stale) || a.Body[0] != head || gs.tickCounts[room.ID] != 0 {
+		t.Fatal("stale loop advanced the game")
+	}
+	if gs.updateGameState(room.ID, current) || a.Body[0] == head || gs.tickCounts[room.ID] != 1 {
+		t.Fatal("current loop did not advance exactly once")
+	}
+	gs.PauseGame(room.ID)
+	gs.RemoveSnakeFromRoom(room.ID, b.ID)
+	if room.GameState != models.Finished || gs.ResumeGame(room.ID) {
+		t.Fatal("paused room should finish when the opponent leaves")
+	}
 }
 
 func TestGameService_MoveSnake(t *testing.T) {
 	gs := newTestGameService()
+	defer gs.Shutdown()
 	room := gs.CreateRoom("test")
 	gs.AddPlayerToRoom(room.ID, "p1", "Player 1")
 	gs.AddPlayerToRoom(room.ID, "p2", "Player 2")
@@ -242,7 +276,7 @@ func TestGameService_MoveSnake(t *testing.T) {
 		t.Error("expected MoveSnake to succeed during playing state")
 	}
 
-	found, _ := gs.GetRoom(room.ID)
+	found, _ := gs.GetRoomSnapshot(room.ID)
 	snake := found.GetSnake("p1")
 	if snake.Direction != models.Up {
 		t.Errorf("expected direction UP, got %s", snake.Direction)
@@ -262,6 +296,7 @@ func TestGameService_MoveSnake_NotPlaying(t *testing.T) {
 
 func TestGameService_MoveSnake_UnknownPlayer(t *testing.T) {
 	gs := newTestGameService()
+	defer gs.Shutdown()
 	room := gs.CreateRoom("test")
 	gs.AddPlayerToRoom(room.ID, "p1", "Player 1")
 	gs.AddPlayerToRoom(room.ID, "p2", "Player 2")
@@ -284,12 +319,12 @@ func TestGameService_StartGame(t *testing.T) {
 		t.Error("expected StartGame to succeed with 2 players")
 	}
 
-	found, _ := gs.GetRoom(room.ID)
+	found, _ := gs.GetRoomSnapshot(room.ID)
 	if found.GameState != models.Playing {
 		t.Errorf("expected game state PLAYING, got %s", found.GameState)
 	}
 
-	gs.stopGameLoop(room.ID)
+	gs.Shutdown()
 }
 
 func TestGameService_StartGame_NotEnoughPlayers(t *testing.T) {
@@ -309,7 +344,7 @@ func TestGameService_StartGame_AlreadyPlaying(t *testing.T) {
 	gs.AddPlayerToRoom(room.ID, "p1", "Player 1")
 	gs.AddPlayerToRoom(room.ID, "p2", "Player 2")
 	gs.StartGame(room.ID)
-	defer gs.stopGameLoop(room.ID)
+	defer gs.Shutdown()
 
 	result := gs.StartGame(room.ID)
 	if result {
@@ -348,12 +383,12 @@ func TestGameService_ResumeGame(t *testing.T) {
 		t.Error("expected ResumeGame to succeed")
 	}
 
-	found, _ := gs.GetRoom(room.ID)
+	found, _ := gs.GetRoomSnapshot(room.ID)
 	if found.GameState != models.Playing {
 		t.Errorf("expected game state PLAYING, got %s", found.GameState)
 	}
 
-	gs.stopGameLoop(room.ID)
+	gs.Shutdown()
 }
 
 func TestGameService_RestartGame(t *testing.T) {
@@ -362,7 +397,7 @@ func TestGameService_RestartGame(t *testing.T) {
 	gs.AddPlayerToRoom(room.ID, "p1", "Player 1")
 	gs.AddPlayerToRoom(room.ID, "p2", "Player 2")
 	gs.StartGame(room.ID)
-	gs.stopGameLoop(room.ID)
+	defer gs.Shutdown()
 
 	result := gs.RestartGame(room.ID)
 	if !result {
@@ -449,7 +484,7 @@ func TestGameService_SetStateUpdateCallback(t *testing.T) {
 	gs.StartGame(room.ID)
 
 	time.Sleep(300 * time.Millisecond)
-	gs.stopGameLoop(room.ID)
+	gs.Shutdown()
 
 	if !called.Load() {
 		t.Error("expected state update callback to be called during game loop")
@@ -586,7 +621,7 @@ func TestGameService_ShieldWallSkip(t *testing.T) {
 	room.Players = []*models.Snake{snake, bystander}
 	room.GameState = models.Playing
 
-	gs.updateGameState(room.ID)
+	gs.updateGameState(room.ID, nil)
 
 	if !snake.Alive {
 		t.Fatal("expected shielded snake to survive a wall step")
@@ -603,12 +638,12 @@ func TestGameService_ShieldWallSkip(t *testing.T) {
 	}
 
 	// Next tick: shield gone, stepping into the wall kills the snake.
-	gs.updateGameState(room.ID)
+	gs.updateGameState(room.ID, nil)
 	if snake.Alive {
 		t.Error("expected snake to die on the second wall step (shield already consumed)")
 	}
 
-	gs.stopGameLoop(room.ID)
+	gs.Shutdown()
 }
 
 // T0-G: a slowed snake moves only on even ticks; its SlowTimer ticks down every tick.
@@ -625,7 +660,7 @@ func TestGameService_SlowFoodEffect(t *testing.T) {
 	headBefore := snake.Body[0]
 
 	// First updateGameState: tickCount becomes 1 (odd) -> slowed snake skips Move.
-	gs.updateGameState(room.ID)
+	gs.updateGameState(room.ID, nil)
 	if snake.Body[0] != headBefore {
 		t.Errorf("expected slowed snake to not move on odd tick, head moved to (%d,%d)",
 			snake.Body[0].X, snake.Body[0].Y)
@@ -635,12 +670,12 @@ func TestGameService_SlowFoodEffect(t *testing.T) {
 	}
 
 	// Second updateGameState: tickCount becomes 2 (even) -> slowed snake moves.
-	gs.updateGameState(room.ID)
+	gs.updateGameState(room.ID, nil)
 	if snake.Body[0].X != headBefore.X+1 {
 		t.Errorf("expected slowed snake to move on even tick, head x=%d", snake.Body[0].X)
 	}
 
-	gs.stopGameLoop(room.ID)
+	gs.Shutdown()
 }
 
 
@@ -694,9 +729,47 @@ func TestUpdateGameState_ReplenishesEmptyFood(t *testing.T) {
 	room.Foods = []*models.Food{models.NewFood(models.Point{X: 6, Y: 5}, models.NormalFood)}
 	room.GameState = models.Playing
 
-	gs.updateGameState(room.ID)
+	gs.updateGameState(room.ID, nil)
 
 	if len(room.Foods) == 0 {
 		t.Error("expected arena to immediately replenish food when the last food is eaten")
+	}
+}
+
+func TestUpdateGameState_SimultaneousImpacts(t *testing.T) {
+	gs := newTestGameService()
+	defer gs.Shutdown()
+	room := gs.CreateRoom("contacts")
+	room.GameState = models.Playing
+	a := models.NewSnakeWithBody("a", "A", []models.Point{{X: 3, Y: 3}}, models.Right)
+	b := models.NewSnakeWithBody("b", "B", []models.Point{{X: 4, Y: 3}}, models.Left)
+	b.Shielded, b.ShieldTimer = true, 10
+	// C crashes into the wall, D hits C's body. Both impacts must count.
+	c := models.NewSnake("c", "C", models.Point{X: 19, Y: 6})
+	d := models.NewSnakeWithBody("d", "D", []models.Point{{X: 19, Y: 5}}, models.Down)
+	room.Players = []*models.Snake{a, b, c, d}
+	gs.updateGameState(room.ID, nil)
+	if a.Alive || !b.Alive || b.Shielded || c.Alive || d.Alive {
+		t.Fatalf("expected only the shielded snake to survive, got %v", room.GetAlivePlayers())
+	}
+}
+
+func TestUpdateGameState_SnapshotRetainsPreviousBody(t *testing.T) {
+	gs := newTestGameService()
+	defer gs.Shutdown()
+	room := gs.CreateRoom("grow")
+	s, _ := gs.AddPlayerToRoom(room.ID, "p1", "Player 1")
+	gs.AddPlayerToRoom(room.ID, "p2", "Player 2")
+	room.GameState = models.Playing
+	s.Grow()
+	old, _ := gs.GetRoomSnapshot(room.ID)
+	oldHead, oldTail := s.Body[0], s.Body[2]
+	gs.updateGameState(room.ID, nil)
+	if len(s.Body) != 4 || s.Body[1] != oldHead || s.Body[3] != oldTail {
+		t.Fatalf("growth failed to retain the tail: %v", s.Body)
+	}
+	gs.updateGameState(room.ID, nil)
+	if old.Players[0].Body[0] != oldHead || old.Players[0].Body[2] != oldTail {
+		t.Fatal("movement modified a published room snapshot")
 	}
 }

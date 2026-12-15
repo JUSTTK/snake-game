@@ -1,268 +1,162 @@
-interface WebSocketMessage {
-  type: string;
-  data?: unknown;
+import type { Room, WebSocketMessage } from '../types/game';
+
+const JOIN_TIMEOUT = 10_000;
+const MAX_RETRIES = 5;
+
+function serverError(data: unknown): string {
+  switch (data) {
+    case 'Failed to join room':
+      return '无法加入房间，请检查房间是否已满，或更换房间 ID。';
+    case 'At least two players are required':
+      return '至少需要两名玩家才能开始对局。';
+    case 'Please wait before changing game state':
+      return '操作过快，请稍后重试。';
+    default:
+      return typeof data === 'string' && data ? data : '服务器返回了未知错误。';
+  }
 }
 
 export class GameAPI {
   private ws: WebSocket | null = null;
-  private gameStateCallback: ((message: WebSocketMessage) => void) | null = null;
-  private errorCallback: ((message: WebSocketMessage) => void) | null = null;
-  private connectionStateCallback: ((connected: boolean) => void) | null = null;
-
-  private reconnectAttempts = 0;
-  private maxReconnectAttempts = 5;
-  private reconnectDelay = 1000;
-  private reconnectTimer: number | null = null;
-  private shouldReconnect = false;
-
-  // True after disconnect(); inbound messages (including async Blob reads that
-  // resolve after close) are dropped so they cannot revive the store.
-  private disposed = false;
-
-  private currentRoomID = '';
-  private currentPlayerID = '';
-  private currentPlayerName = '';
-
-  private heartbeatInterval: number | null = null;
-  private heartbeatTimeout: number | null = null;
-  private heartbeatIntervalTime = 30000;
-  private heartbeatTimeoutTime = 35000;
-
-  private getWebSocketBaseUrl(): string {
-    const configuredUrl = import.meta.env.VITE_WS_URL?.trim() || '/ws';
-    const resolvedUrl = new URL(configuredUrl, window.location.href);
-
-    if (resolvedUrl.protocol === 'http:') {
-      resolvedUrl.protocol = 'ws:';
-    } else if (resolvedUrl.protocol === 'https:') {
-      resolvedUrl.protocol = 'wss:';
-    }
-
-    return resolvedUrl.toString();
-  }
+  private gameStateCallback?: (message: WebSocketMessage) => void;
+  private errorCallback?: (message: WebSocketMessage) => void;
+  private connectionStateCallback?: (connected: boolean) => void;
+  private rejectJoin?: (reason: Error) => void;
+  private retryTimer?: number;
+  private deadline?: number;
+  private heartbeat?: number;
 
   private buildWebSocketUrl(roomID: string, playerID: string, playerName: string): string {
-    const wsUrl = new URL(this.getWebSocketBaseUrl());
-    wsUrl.searchParams.set('room_id', roomID);
-    wsUrl.searchParams.set('player_id', playerID);
-    wsUrl.searchParams.set('player_name', playerName);
-    return wsUrl.toString();
+    const configuredUrl = import.meta.env.VITE_WS_URL?.trim() || '/ws';
+    const url = new URL(configuredUrl, window.location.href);
+    if (url.protocol === 'http:') url.protocol = 'ws:';
+    if (url.protocol === 'https:') url.protocol = 'wss:';
+    url.searchParams.set('room_id', roomID);
+    url.searchParams.set('player_id', playerID);
+    url.searchParams.set('player_name', playerName);
+    return url.toString();
   }
 
   connect(roomID: string, playerID: string, playerName: string): Promise<void> {
+    this.cancel();
     return new Promise((resolve, reject) => {
-      this.currentRoomID = roomID;
-      this.currentPlayerID = playerID;
-      this.currentPlayerName = playerName;
-      this.shouldReconnect = true;
-      this.disposed = false;
+      const url = this.buildWebSocketUrl(roomID, playerID, playerName);
+      this.rejectJoin = reject;
+      let retries = 0;
 
-      if (this.reconnectTimer) {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-      }
-
-      // Close any leftover socket from a previous session/reconnect so its
-      // handlers stop firing and cannot leak or cross streams.
-      if (this.ws) {
-        this.ws.onopen = null;
-        this.ws.onerror = null;
-        this.ws.onclose = null;
-        this.ws.onmessage = null;
-        this.ws.close();
-        this.ws = null;
-      }
-
-      let hasOpened = false;
-      let hasRejected = false;
-      const rejectOnce = (error: unknown) => {
-        if (!hasOpened && !hasRejected) {
-          hasRejected = true;
-          reject(error);
-        }
-      };
-
-      const wsURL = this.buildWebSocketUrl(roomID, playerID, playerName);
-      console.log('正在连接 WebSocket:', wsURL);
-      this.ws = new WebSocket(wsURL);
-
-      this.ws.onopen = () => {
-        console.log('WebSocket 已连接');
-        hasOpened = true;
-        this.reconnectAttempts = 0;
-        this.notifyConnectionState(true);
-        this.startHeartbeat();
-        resolve();
-      };
-
-      this.ws.onerror = (error) => {
-        console.error('WebSocket 连接错误:', error);
-        rejectOnce(error);
-      };
-
-      this.ws.onclose = (event) => {
-        console.log('WebSocket 已关闭:', event.code, event.reason);
-        this.stopHeartbeat();
-        this.notifyConnectionState(false);
-
-        if (this.shouldReconnect && event.code !== 1000 && hasOpened) {
-          this.attemptReconnect();
-        }
-
-        rejectOnce(new Error(`WebSocket closed before connection opened: ${event.code}`));
-      };
-
-      this.ws.onmessage = (event) => {
-        if (this.disposed) {
+      const open = () => {
+        let socket: WebSocket;
+        try {
+          socket = new WebSocket(url);
+        } catch {
+          this.fail('无法建立连接，请检查服务器地址。');
           return;
         }
-        this.resetHeartbeatTimeout();
+        this.ws = socket;
+        let joined = false;
 
-        try {
-          let rawData;
-          if (event.data instanceof Blob) {
-            const reader = new FileReader();
-            reader.onload = () => {
-              if (this.disposed) {
-                return;
-              }
-              try {
-                const message: WebSocketMessage = JSON.parse(reader.result as string);
-                if (this.gameStateCallback && message.type === 'GAME_STATE') {
-                  this.gameStateCallback(message);
-                }
-                if (this.errorCallback && message.type === 'ERROR') {
-                  this.errorCallback(message);
-                }
-              } catch (error) {
-                console.error('解析 Blob 消息失败:', error);
-              }
-            };
-            reader.readAsText(event.data);
+        // A successful WebSocket upgrade can still be followed by a room
+        // rejection. Retry only a previously admitted session.
+        const close = (reason: string, retry = true) => {
+          if (socket !== this.ws) return;
+          this.releaseSocket();
+          if (joined) this.connectionStateCallback?.(false);
+          if (!retry || this.rejectJoin || retries >= MAX_RETRIES) {
+            this.fail(retries >= MAX_RETRIES && retry ? '自动重连失败，请重新加入房间。' : reason);
             return;
-          } else {
-            rawData = event.data;
           }
+          this.retryTimer = window.setTimeout(open, 1000 * 2 ** retries++);
+        };
 
-          const message: WebSocketMessage = JSON.parse(rawData);
-          if (this.gameStateCallback && message.type === 'GAME_STATE') {
-            this.gameStateCallback(message);
+        this.deadline = window.setTimeout(() => close('加入房间超时，请稍后重试。'), JOIN_TIMEOUT);
+        socket.onerror = () => close('连接服务器失败，请检查网络连接后重试。');
+        socket.onclose = (event) => close('连接已关闭，请重新加入房间。', event.code !== 1000);
+
+        const refreshDeadline = () => {
+          window.clearTimeout(this.deadline);
+          this.deadline = window.setTimeout(() => close('服务器响应超时。'), 35_000);
+        };
+
+        const receive = (raw: string) => {
+          if (socket !== this.ws) return;
+          let message: WebSocketMessage;
+          try {
+            message = JSON.parse(raw);
+          } catch {
+            return;
           }
-          if (this.errorCallback && message.type === 'ERROR') {
-            this.errorCallback(message);
+          if (joined) refreshDeadline();
+          if (message?.type === 'ERROR') {
+            const reason = serverError(message.data);
+            if (!joined) close(reason, false);
+            else this.errorCallback?.({ type: 'ERROR', data: reason });
+            return;
           }
-        } catch (error) {
-          console.error('解析消息失败:', error);
-        }
+          if (message?.type !== 'GAME_STATE') return;
+          const room = message.data as Room | undefined;
+          if (room?.id !== roomID || !Array.isArray(room.players) || !room.map_size) return;
+          if (!joined) {
+            if (!room.players.some((snake) => snake.player_id === playerID)) return;
+            joined = true;
+            retries = 0;
+            this.rejectJoin = undefined;
+            refreshDeadline();
+            this.heartbeat = window.setInterval(() => this.sendMessage('PING'), 30_000);
+            resolve();
+            this.connectionStateCallback?.(true);
+          }
+          this.gameStateCallback?.(message);
+        };
+
+        // Preserve wire order when a binary frame needs asynchronous decoding.
+        // The socket identity check in receive also drops reads from old rooms.
+        let frames = Promise.resolve();
+        socket.onmessage = ({ data }) => {
+          frames = frames.then(async () => {
+            if (socket !== this.ws) return;
+            receive(data instanceof Blob ? await data.text() : data);
+          }).catch((error) => console.error('处理游戏消息失败', error));
+        };
       };
+
+      open();
     });
   }
 
-  private attemptReconnect() {
-    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error('重连次数已达上限');
-      this.shouldReconnect = false;
-      if (this.errorCallback) {
-        this.errorCallback({
-          type: 'ERROR',
-          data: '连接失败，请刷新页面后重试。',
-        });
-      }
-      return;
-    }
-
-    this.reconnectAttempts++;
-    const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
-    console.log(
-      `将在 ${delay}ms 后进行第 ${this.reconnectAttempts}/${this.maxReconnectAttempts} 次重连`
-    );
-
-    this.reconnectTimer = window.setTimeout(() => {
-      console.log('正在尝试重新连接...');
-      this.connect(this.currentRoomID, this.currentPlayerID, this.currentPlayerName)
-        .then(() => {
-          console.log('重新连接成功');
-        })
-        .catch((error) => {
-          console.error('重新连接失败:', error);
-          if (this.shouldReconnect) {
-            this.attemptReconnect();
-          }
-        });
-    }, delay);
-  }
-
-  private startHeartbeat() {
-    this.stopHeartbeat();
-
-    this.heartbeatInterval = window.setInterval(() => {
-      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.sendMessage('PING');
-      }
-    }, this.heartbeatIntervalTime);
-
-    this.resetHeartbeatTimeout();
-  }
-
-  private resetHeartbeatTimeout() {
-    if (this.heartbeatTimeout) {
-      clearTimeout(this.heartbeatTimeout);
-    }
-
-    this.heartbeatTimeout = window.setTimeout(() => {
-      console.warn('心跳超时，连接可能已经中断');
-      if (this.ws) {
-        this.ws.close();
-      }
-    }, this.heartbeatTimeoutTime);
-  }
-
-  private stopHeartbeat() {
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = null;
-    }
-    if (this.heartbeatTimeout) {
-      clearTimeout(this.heartbeatTimeout);
-      this.heartbeatTimeout = null;
+  private fail(reason: string) {
+    if (this.rejectJoin) {
+      this.rejectJoin(new Error(reason));
+      this.rejectJoin = undefined;
+    } else {
+      this.errorCallback?.({ type: 'ERROR', data: reason });
     }
   }
 
-  private notifyConnectionState(connected: boolean) {
-    if (this.connectionStateCallback) {
-      this.connectionStateCallback(connected);
-    }
+  private releaseSocket() {
+    window.clearTimeout(this.deadline);
+    window.clearInterval(this.heartbeat);
+    if (!this.ws) return;
+    const socket = this.ws;
+    this.ws = null;
+    socket.onopen = socket.onerror = socket.onclose = socket.onmessage = null;
+    socket.close(1000);
+  }
+
+  private cancel() {
+    window.clearTimeout(this.retryTimer);
+    this.releaseSocket();
+    this.rejectJoin?.(new DOMException('已取消加入房间。', 'AbortError'));
+    this.rejectJoin = undefined;
   }
 
   disconnect() {
-    this.shouldReconnect = false;
-    this.disposed = true;
-
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-
-    this.stopHeartbeat();
-
-    if (this.ws) {
-      this.ws.onopen = null;
-      this.ws.onerror = null;
-      this.ws.onclose = null;
-      this.ws.onmessage = null;
-      this.ws.close(1000, '用户主动断开连接');
-      this.ws = null;
-    }
-
-    this.notifyConnectionState(false);
+    this.cancel();
+    this.connectionStateCallback?.(false);
   }
 
   sendMessage(type: string, data?: unknown) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      const message: WebSocketMessage = { type, data };
-      this.ws.send(JSON.stringify(message));
-    } else {
-      console.warn('发送消息失败：WebSocket 尚未连接');
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type, data }));
     }
   }
 

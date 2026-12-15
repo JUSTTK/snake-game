@@ -26,6 +26,8 @@ func newE2EServer(t *testing.T) *httptest.Server {
 	gameService := services.NewGameService(config.Load())
 	roomHandler := handlers.NewRoomHandler(gameService)
 	webSocketHandler := handlers.NewHTTPWebSocketHandler(gameService, config.Load())
+	t.Cleanup(gameService.Shutdown)
+	t.Cleanup(webSocketHandler.Shutdown)
 
 	router := gin.New()
 	router.GET("/health", func(c *gin.Context) {
@@ -124,6 +126,14 @@ func TestBackendE2EHealthAndRoomLifecycle(t *testing.T) {
 		t.Fatalf("expected room id %s, got %s", roomID, state.Data.RoomID)
 	}
 
+	if err := conn.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME"}); err != nil {
+		t.Fatal(err)
+	}
+	var rejection handlers.WebSocketMessage
+	if err := conn.ReadJSON(&rejection); err != nil || rejection.Type != "ERROR" || rejection.Data != "At least two players are required" {
+		t.Fatalf("expected missing opponent notification, got %+v (%v)", rejection, err)
+	}
+
 	resp, err = http.Get(server.URL + "/api/rooms")
 	if err != nil {
 		t.Fatalf("list rooms request failed: %v", err)
@@ -188,4 +198,58 @@ func TestBackendE2EWebSocketValidationAndPing(t *testing.T) {
 	if pong.Type != "PONG" || pong.Data != "pong" {
 		t.Fatalf("expected PONG response, got type=%s data=%v", pong.Type, pong.Data)
 	}
+}
+
+func TestMultiplayerStateBroadcast(t *testing.T) {
+	// Keep timer-driven movement out of this test of command broadcasts.
+	t.Setenv("GAME_UPDATE_INTERVAL", "30000")
+	server := newE2EServer(t)
+	defer server.Close()
+	join := func(id string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?room_id=duel&player_id=" + id + "&player_name=" + id
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	expect := func(conn *websocket.Conn, gameState string, count int) {
+		t.Helper()
+		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		var msg handlers.WebSocketMessage
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatal(err)
+		}
+		data, ok := msg.Data.(map[string]any)
+		if !ok || msg.Type != "GAME_STATE" || data["id"] != "duel" || data["room_id"] != "duel" ||
+			data["name"] != "duel" || data["tick_interval"] != float64(30000) || data["game_state"] != gameState ||
+			data["player_count"] != float64(count) || data["foods"] == nil || data["map_size"] == nil {
+			t.Fatalf("unexpected %s broadcast: %+v", gameState, msg)
+		}
+		players, ok := data["players"].([]any)
+		if !ok || len(players) != count {
+			t.Fatalf("expected %d players, got %+v", count, data["players"])
+		}
+	}
+	a := join("a")
+	expect(a, "WAITING", 1)
+	b := join("b")
+	expect(a, "WAITING", 2)
+	expect(b, "WAITING", 2)
+	if err := a.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME"}); err != nil {
+		t.Fatal(err)
+	}
+	expect(a, "PLAYING", 2)
+	expect(b, "PLAYING", 2)
+	if err := b.WriteJSON(handlers.WebSocketMessage{Type: "PAUSE"}); err != nil {
+		t.Fatal(err)
+	}
+	expect(a, "PAUSED", 2)
+	expect(b, "PAUSED", 2)
+	if err := b.WriteJSON(handlers.WebSocketMessage{Type: "LEAVE"}); err != nil {
+		t.Fatal(err)
+	}
+	expect(a, "FINISHED", 1)
 }

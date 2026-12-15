@@ -20,6 +20,20 @@ type WebSocketMessage struct {
 	Data interface{} `json:"data,omitempty"`
 }
 
+// The hot broadcast path uses a typed payload so encoding/json can reuse
+// field metadata instead of allocating and sorting map keys on every tick.
+type gameStatePayload struct {
+	ID           string           `json:"id"`
+	RoomID       string           `json:"room_id"`
+	Name         string           `json:"name"`
+	GameState    models.GameState `json:"game_state"`
+	Players      []*models.Snake  `json:"players"`
+	Foods        []*models.Food   `json:"foods"`
+	MapSize      models.Point     `json:"map_size"`
+	PlayerCount  int              `json:"player_count"`
+	TickInterval int              `json:"tick_interval"`
+}
+
 const (
 	maxMovesPerSecond   = 10
 	stateChangeCooldown = 1 * time.Second
@@ -35,10 +49,11 @@ const (
 )
 
 type clientConn struct {
-	conn            *websocket.Conn
-	moveCount       int
-	moveWindowStart time.Time
-	lastStateChange time.Time
+	conn             *websocket.Conn
+	moveCount        int
+	moveWindowStart  time.Time
+	lastStateChange  time.Time
+	cooldownNotified bool
 
 	// send is a buffered channel consumed by a single writePump goroutine, so
 	// writes to the underlying connection are serialized. A full buffer causes
@@ -65,8 +80,13 @@ func (c *clientConn) checkMoveRate() bool {
 func (c *clientConn) checkStateChangeCooldown() bool {
 	now := time.Now()
 	if now.Sub(c.lastStateChange) < stateChangeCooldown {
+		if !c.cooldownNotified {
+			sendMessage(c, WebSocketMessage{Type: "ERROR", Data: "Please wait before changing game state"})
+			c.cooldownNotified = true
+		}
 		return false
 	}
+	c.cooldownNotified = false
 	c.lastStateChange = now
 	return true
 }
@@ -184,7 +204,7 @@ func (h *HTTPWebSocketHandler) HandleWebSocket(c *gin.Context) {
 
 	go h.writePump(client)
 	h.sendGameStateToRoom(roomID)
-	h.readPump(client, roomID, playerID)
+	h.readPump(client, roomID, snake.ID)
 }
 
 // writePump is the single writer for a client connection. It drains the send
@@ -223,7 +243,7 @@ func (h *HTTPWebSocketHandler) writePump(client *clientConn) {
 // pong frames, so a silently-disconnected client is detected within pongWait
 // instead of blocking forever (T0-C). Rate limiting (T0-A's sibling fix) is
 // applied here.
-func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, playerID string) {
+func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, snakeID string) {
 	client.conn.SetReadLimit(maxMessageSize)
 	client.conn.SetReadDeadline(time.Now().Add(pongWait))
 	client.conn.SetPongHandler(func(string) error {
@@ -263,13 +283,15 @@ func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, playerID str
 			// and the game loop broadcasts the resulting state every tick (<=150ms).
 			// Echoing each MOVE would add up to 10 full-room broadcasts per second
 			// per key-mashing client on top of the tick broadcast.
-			h.gameService.MoveSnake(roomID, playerID, direction)
+			h.gameService.MoveSnake(roomID, snakeID, direction)
 		case "START_GAME":
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
 			if h.gameService.StartGame(roomID) {
 				h.sendGameStateToRoom(roomID)
+			} else if room, ok := h.gameService.GetRoomSnapshot(roomID); ok && len(room.Players) < 2 {
+				sendMessage(client, WebSocketMessage{Type: "ERROR", Data: "At least two players are required"})
 			}
 		case "RESTART_GAME":
 			if !client.checkStateChangeCooldown() {
@@ -363,16 +385,16 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 
 	msg := WebSocketMessage{
 		Type: "GAME_STATE",
-		Data: gin.H{
-			"id":            room.ID,
-			"room_id":       room.ID,
-			"name":          room.Name,
-			"game_state":    room.GameState,
-			"players":       room.Players,
-			"foods":         room.Foods,
-			"map_size":      room.MapSize,
-			"player_count":  len(room.Players),
-			"tick_interval": h.gameService.GetUpdateInterval(),
+		Data: gameStatePayload{
+			ID:           room.ID,
+			RoomID:       room.ID,
+			Name:         room.Name,
+			GameState:    room.GameState,
+			Players:      room.Players,
+			Foods:        room.Foods,
+			MapSize:      room.MapSize,
+			PlayerCount:  len(room.Players),
+			TickInterval: h.gameService.GetUpdateInterval(),
 		},
 	}
 

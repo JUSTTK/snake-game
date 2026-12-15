@@ -1,0 +1,483 @@
+.arena {
+  --line: clamp(12px, 1.65vw, 30px);
+  background: radial-gradient(ellipse at 50% 30%, #1c2330, #090b0e);
+  padding: 0 var(--line);
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+.arena-top,
+.arena-actions,
+.core-guide,
+.core-guide > div:not(.fixed),
+.live-state,
+.scores,
+.zoom-toggle,
+.cameras,
+.radar-label,
+.key-guide span,
+.buffs {
+  display: flex;
+  align-items: center;
+}
+.arena-top {
+  height: clamp(68px, 9.5vh, 96px);
+  gap: 19px;
+}
+.arena-top h1 {
+  font-weight: 950;
+  letter-spacing: -0.03em;
+  font-size: clamp(18px, 1.65vw, 28px);
+  font-style: italic;
+}
+.game-label,
+.arena-actions span {
+  font-size: 13px;
+  font-weight: bold;
+  color: var(--hot);
+}
+.arena-actions {
+  margin-left: auto;
+  gap: 10px;
+}
+.arena .icon-button {
+  border-radius: 9px;
+  min-width: 39px;
+  height: 39px;
+}
+.arena-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(246px, 21vw, 350px);
+  gap: var(--line);
+  min-height: 570px;
+}
+.viewport,
+.instruments {
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  overflow: hidden;
+  position: relative;
+  background: #10151d;
+}
+.viewport {
+  isolation: isolate;
+}
+.playfield {
+  position: absolute;
+  inset: 0;
+}
+.cameras,
+.deploy {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+}
+.cameras,
+.zoom-toggle {
+  background: #090d13e8;
+  border: 1px solid #ffffff1f;
+  padding: 4px;
+  gap: 4px;
+  border-radius: 10px;
+}
+.cameras {
+  top: 18px;
+  white-space: nowrap;
+  box-shadow: 0 5px 25px #0005;
+}
+.cameras button,
+.zoom-toggle button {
+  padding: 8px 15px;
+  font-size: 13px;
+  font-weight: bold;
+  border-radius: 6px;
+  color: #b2b8c4;
+  transition: background 0.2s;
+}
+.cameras button:hover,
+.zoom-toggle button:hover {
+  background: #ffffff0f;
+}
+.cameras small {
+  margin-right: 8px;
+  font: 11px monospace;
+  opacity: 0.68;
+}
+.cameras [aria-pressed='true'],
+.zoom-toggle [aria-pressed='true'] {
+  background: #2c343e;
+  color: var(--hot);
+}
+.deploy {
+  bottom: 6%;
+  text-align: center;
+  white-space: nowrap;
+}
+.deploy .mode {
+  font-size: 16px;
+  height: 56px;
+  gap: 13px;
+  margin: auto;
+}
+.deploy kbd {
+  padding: 4px 7px;
+  border: 1px solid #0006;
+  border-radius: 5px;
+  font: bold 11px monospace;
+}
+.result {
+  margin: 0 auto 16px;
+  background: #0b1119ef;
+  box-shadow: 0 8px 26px #0006;
+  border-radius: 8px;
+  padding: 15px 35px;
+  font-size: 20px;
+  font-weight: bold;
+}
+.result b {
+  margin-left: 10px;
+  color: var(--hot);
+}
+.instruments {
+  display: flex;
+  flex-direction: column;
+  padding: clamp(16px, 1.5vw, 30px);
+  gap: clamp(14px, 2.4vh, 30px);
+  justify-content: space-between;
+}
+.live-state,
+.scores,
+.key-guide span {
+  justify-content: space-between;
+}
+.live-state {
+  color: var(--hot);
+  font-size: 14px;
+  font-weight: 600;
+}
+.live-state small {
+  color: #afb8c8;
+  font-size: 13px;
+}
+.live-state span::before,
+.core-guide i {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 10px currentColor;
+  margin: 0 9px 2px 0;
+}
+.scores {
+  margin-top: 18px;
+}
+.scores div {
+  width: 48%;
+}
+.scores span,
+.key-guide,
+.core-guide,
+.buffs {
+  color: #aeb8c5;
+  font-size: 13px;
+}
+.scores strong {
+  display: block;
+  font: bold clamp(24px, 2.5vw, 46px) / 1.15 monospace;
+  margin-top: 4px;
+}
+.scores div:first-child strong,
+.buffs {
+  color: var(--hot);
+}
+.buffs {
+  gap: 10px;
+}
+.radar-label {
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 11px;
+}
+.radar-label svg {
+  color: var(--hot);
+}
+.map-display {
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+.map-display > div:nth-child(2) {
+  height: auto;
+  background: none;
+  padding: 0;
+}
+.map-display > div:nth-child(2) > div:first-child {
+  max-width: min(26vh, 100%);
+  border-color: #49799482;
+}
+.map-display > div:nth-child(2) > div:nth-child(2) {
+  max-width: min(26vh, 100%);
+  color: #91a9bc;
+}
+.zoom-toggle button {
+  flex: 1;
+  padding: 8px 2px;
+}
+.key-guide {
+  display: grid;
+  gap: 10px;
+}
+.key-guide kbd {
+  color: #f0f3f6;
+  font-size: 12px;
+}
+.core-guide {
+  justify-content: center;
+  gap: 3vw;
+  height: clamp(54px, 7vh, 82px);
+}
+.core-guide b {
+  margin-left: 8px;
+  color: #f2f4f6;
+}
+.core-guide .help-link {
+  font-weight: bold;
+  color: var(--hot);
+  white-space: nowrap;
+}
+.core-guide .help-link:hover {
+  text-decoration: underline;
+}
+.core-guide i {
+  margin-bottom: 0;
+}
+.room-name,
+.player-row span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.room-name {
+  font-size: 14px;
+  color: var(--hot);
+}
+.player-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  margin-top: 10px;
+}
+.player-row i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.player-row strong {
+  margin-left: auto;
+  font-family: monospace;
+}
+.player-row small {
+  color: #c2c7cf;
+  white-space: nowrap;
+}
+.online .arena-actions button:last-child {
+  padding: 0 9px;
+  font-size: 13px;
+}
+.server-error {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 80px;
+  background: #351d22f5;
+  color: #ffafa8;
+  border-radius: 8px;
+  padding: 10px 15px;
+  font-size: 14px;
+  min-width: min(90%, 260px);
+  text-align: center;
+}
+.core-guide div:nth-of-type(2) i,
+.core-guide div:nth-of-type(4) i {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+@media (max-width: 960px) {
+  .cameras small {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .online .arena-top h1 {
+    display: none;
+  }
+  .player-row {
+    margin-top: 5px;
+    font-size: 12px;
+  }
+  .player-row span {
+    max-width: 32vw;
+  }
+  .arena-top {
+    gap: 10px;
+    height: 60px;
+  }
+  .arena .icon-button {
+    min-width: 34px;
+    height: 34px;
+  }
+  .arena-top h1 {
+    font-size: 15px;
+  }
+  .arena-actions {
+    gap: 5px;
+  }
+  .game-label,
+  .key-guide,
+  .radar-label,
+  .map-display > div:nth-child(2) > div:nth-child(2) {
+    display: none;
+  }
+  .arena-layout {
+    display: flex;
+    flex-direction: column;
+    min-height: auto;
+    position: relative;
+  }
+  .viewport {
+    min-height: 370px;
+    flex: 1;
+    order: 2;
+  }
+  .instruments {
+    display: grid;
+    grid-template-columns: 1fr 104px;
+    min-height: 106px;
+    align-items: center;
+    padding: 10px 12px;
+    gap: 6px 14px;
+  }
+  .map-display {
+    grid-column: 2;
+    grid-row: 1/3;
+    padding: 0;
+    border: 0;
+  }
+  .map-display > div:nth-child(2) > div:first-child {
+    width: 95px;
+  }
+  .live-state,
+  .live-state small,
+  .scores span,
+  .key-guide,
+  .core-guide,
+  .buffs {
+    font-size: 11px;
+  }
+  .scores {
+    margin-top: 4px;
+  }
+  .scores div {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+  }
+  .scores strong {
+    margin: 0;
+    font-size: 18px;
+  }
+  .zoom-toggle {
+    grid-column: 1;
+    grid-row: 2;
+    padding: 2px;
+  }
+  .zoom-toggle button {
+    font-size: 12px;
+    padding: 5px 0;
+  }
+  .cameras {
+    top: 10px;
+  }
+  .cameras button {
+    font-size: 12px;
+    padding: 6px 11px;
+  }
+  .deploy .mode {
+    height: 46px;
+    font-size: 14px;
+  }
+  .deploy kbd {
+    display: none;
+  }
+  .core-guide {
+    gap: 2vw;
+    height: 48px;
+    flex-wrap: wrap;
+  }
+  .core-guide b {
+    margin-left: 2px;
+  }
+  .core-guide i {
+    margin-right: 4px;
+  }
+  .buffs {
+    grid-column: 1/-1;
+  }
+}
+@media (min-width: 761px) and (max-width: 1050px) {
+  .instruments {
+    gap: 13px;
+  }
+  .arena-layout {
+    grid-template-columns: minmax(0, 1fr) 225px;
+  }
+}
+@media (max-width: 460px) {
+  .arena-top:has(.arena-actions button:nth-of-type(4)) h1 {
+    display: none;
+  }
+}
+[data-theme='light'] .arena {
+  --hairline: #15203833;
+  color: #192434;
+  background: #eef2f7;
+}
+[data-theme='light'] .instruments {
+  background: #fff;
+}
+[data-theme='light']
+  .arena
+  :is(.core-guide, .core-guide b, .scores span, .key-guide, .key-guide kbd, .live-state small) {
+  color: #344457;
+}
+[data-theme='light']
+  .arena
+  :is(
+    .live-state span,
+    .game-label,
+    .help-link,
+    .scores div:first-child strong,
+    .room-name,
+    .arena-actions span,
+    .buffs,
+    .radar-label svg
+  ) {
+  color: #a93f12;
+}
+[data-theme='light'] .result {
+  color: white;
+}
+[data-theme='neon'] .arena {
+  background: linear-gradient(120deg, #09091e, #1d1033);
+}
+[data-theme='neon'] .instruments {
+  background: #110e24;
+  box-shadow: 0 0 25px #8446ff26;
+}
