@@ -33,6 +33,7 @@ type Snake struct {
 	ShieldTimer int       `json:"shield_timer"`
 	Slowed      bool      `json:"slowed"`
 	SlowTimer   int       `json:"slow_timer"`
+	ObstacleHit *Point    `json:"obstacle_hit,omitempty"`
 	targetLen   int
 }
 
@@ -87,7 +88,22 @@ func (s *Snake) Reset(body []Point, direction Direction) {
 	s.ShieldTimer = 0
 	s.Slowed = false
 	s.SlowTimer = 0
+	s.ObstacleHit = nil
 	s.targetLen = len(body)
+}
+
+func (p Point) Step(direction Direction) Point {
+	switch direction {
+	case Up:
+		p.Y--
+	case Down:
+		p.Y++
+	case Left:
+		p.X--
+	case Right:
+		p.X++
+	}
+	return p
 }
 
 func (s *Snake) Move() {
@@ -96,19 +112,7 @@ func (s *Snake) Move() {
 		return
 	}
 
-	head := s.Body[0]
-	newHead := Point{X: head.X, Y: head.Y}
-
-	switch s.Direction {
-	case Up:
-		newHead.Y--
-	case Down:
-		newHead.Y++
-	case Left:
-		newHead.X--
-	case Right:
-		newHead.X++
-	}
+	newHead := s.Body[0].Step(s.Direction)
 
 	if s.targetLen <= 0 {
 		s.targetLen = len(s.Body)
@@ -135,21 +139,8 @@ func (s *Snake) ChangeDirection(newDirection Direction) {
 
 	// Prevent double-turn 180-degree suicide within a single tick:
 	// reject any heading that steps directly back onto the neck segment.
-	if len(s.Body) >= 2 {
-		next := s.Body[0]
-		switch newDirection {
-		case Up:
-			next.Y--
-		case Down:
-			next.Y++
-		case Left:
-			next.X--
-		case Right:
-			next.X++
-		}
-		if next == s.Body[1] {
-			return
-		}
+	if len(s.Body) >= 2 && s.Body[0].Step(newDirection) == s.Body[1] {
+		return
 	}
 
 	s.Direction = newDirection

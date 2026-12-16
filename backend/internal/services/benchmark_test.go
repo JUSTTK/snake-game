@@ -13,6 +13,11 @@ func BenchmarkSimulationTick(b *testing.B) {
 	room := gs.CreateRoom("benchmark")
 	room.GameState = models.Playing
 	room.MapSize = models.Point{X: 20, Y: 15}
+	// Keep the standard obstacle count without crossing the benchmark lanes.
+	room.Obstacles = room.Obstacles[:0]
+	for x := 0; x < 14; x++ {
+		room.Obstacles = append(room.Obstacles, models.Point{X: x, Y: 12}, models.Point{X: x, Y: 13})
+	}
 	for i, id := range []string{"a", "b", "c", "d"} {
 		y := i * 3
 		body := []models.Point{{X: 0, Y: y}, {X: 0, Y: y + 1}}

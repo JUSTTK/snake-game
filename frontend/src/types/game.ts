@@ -22,6 +22,8 @@ export interface Snake {
   slowed?: boolean;
   slowTimer?: number;
   slow_timer?: number;
+  /** Solid cell that stopped this snake. Cleared after a shield save or on reset. */
+  obstacle_hit?: Point;
 }
 
 export interface Food {
@@ -36,6 +38,7 @@ export interface Room {
   game_state: 'WAITING' | 'PLAYING' | 'PAUSED' | 'FINISHED';
   players: Snake[];
   foods: Food[];
+  obstacles?: Point[];
   map_size: Point;
   tick_interval?: number;
   created_at: string;

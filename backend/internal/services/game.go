@@ -3,6 +3,7 @@ package services
 import (
 	"log"
 	"math/rand"
+	"slices"
 	"snake-game/internal/config"
 	"snake-game/internal/models"
 	"sync"
@@ -95,7 +96,7 @@ func (gs *GameService) GetRoom(roomID string) (*models.Room, bool) {
 
 // GetRoomSnapshot returns a deep-copied room that is safe to read/serialize
 // without holding the service lock. Call this instead of GetRoom whenever the
-// caller will access room fields (Players/Foods) outside the lock — e.g. when
+// caller will access room fields outside the lock — e.g. when
 // JSON-marshaling for broadcasts or REST responses — to avoid slice-tearing
 // races with the game loop.
 func (gs *GameService) GetRoomSnapshot(roomID string) (*models.Room, bool) {
@@ -123,18 +124,36 @@ func (gs *GameService) GetRoomsSnapshot() []*models.Room {
 
 func cloneRoom(room *models.Room) *models.Room {
 	clone := *room
+	// Share one allocation across all coordinate slices in this snapshot.
+	// Cap each slice at its length so appending cannot overwrite a neighbor.
+	count := len(room.Obstacles)
+	for _, s := range room.Players {
+		count += len(s.Body)
+	}
+	points := make([]models.Point, 0, count)
+	copyPoints := func(src []models.Point) []models.Point {
+		start := len(points)
+		points = append(points, src...)
+		return points[start:len(points):len(points)]
+	}
+	clone.Obstacles = copyPoints(room.Obstacles)
+	players := make([]models.Snake, len(room.Players))
 	clone.Players = make([]*models.Snake, len(room.Players))
 	for i, s := range room.Players {
-		sc := *s
-		body := make([]models.Point, len(s.Body))
-		copy(body, s.Body)
-		sc.Body = body
-		clone.Players[i] = &sc
+		sc := &players[i]
+		*sc = *s
+		if s.ObstacleHit != nil {
+			hit := *s.ObstacleHit
+			sc.ObstacleHit = &hit
+		}
+		sc.Body = copyPoints(s.Body)
+		clone.Players[i] = sc
 	}
+	foods := make([]models.Food, len(room.Foods))
 	clone.Foods = make([]*models.Food, len(room.Foods))
 	for i, f := range room.Foods {
-		fc := *f
-		clone.Foods[i] = &fc
+		foods[i] = *f
+		clone.Foods[i] = &foods[i]
 	}
 	return &clone
 }
@@ -372,12 +391,17 @@ func (gs *GameService) RestartGame(roomID string) bool {
 	room.GameStartTime = nil
 	room.GameEndTime = nil
 	room.Foods = make([]*models.Food, 0)
+	room.RotateObstacles()
 	gs.tickCounts[roomID] = 0
 
 	for i, snake := range room.Players {
-		startPos, direction := gs.findStartPosition(i)
+		// A disconnected player's slot can still be claimed after restart.
+		slot := slices.Index(playerColors, snake.Color)
+		if slot < 0 {
+			slot = i
+		}
+		startPos, direction := models.SpawnPosition(room.MapSize, slot)
 		snake.Reset(gs.buildInitialBody(startPos, direction), direction)
-		room.Players[i] = snake
 	}
 
 	log.Printf("RestartGame completed for room %s", roomID)
@@ -434,21 +458,27 @@ func (gs *GameService) updateGameState(roomID string, cancel <-chan struct{}) bo
 	tick := gs.tickCounts[roomID]
 	prevHeads := make(map[string]models.Point, len(room.Players))
 	for _, snake := range room.Players {
-		if !snake.Alive {
+		if !snake.Alive || len(snake.Body) == 0 {
 			continue
 		}
-		if len(snake.Body) > 0 {
-			prevHeads[snake.ID] = snake.Body[0]
-		}
+		snake.ObstacleHit = nil
+		prevHeads[snake.ID] = snake.Body[0]
 		// Slowed snakes move every other tick; still tick their effect timers.
 		if snake.Slowed && tick%2 == 1 {
 			snake.TickEffects()
 			continue
 		}
+		// Solid obstacles stop the entire body. Resolve the impact together
+		// with head/body collisions so a single shield covers this whole tick.
+		next := snake.Body[0].Step(snake.Direction)
+		if index := slices.Index(room.Obstacles, next); index >= 0 {
+			snake.ObstacleHit = &room.Obstacles[index]
+			continue
+		}
 		// A shielded snake that would step out of bounds skips the move this
 		// tick and consumes its shield (one-tick grace to turn away), instead
 		// of advancing into an illegal out-of-bounds cell.
-		if snake.Shielded && nextHeadOutOfBounds(snake, room.MapSize) {
+		if snake.Shielded && outOfBounds(next, room.MapSize) {
 			snake.Shielded = false
 			snake.ShieldTimer = 0
 			snake.TickEffects()
@@ -478,21 +508,7 @@ func (gs *GameService) updateGameState(roomID string, cancel <-chan struct{}) bo
 	return gameOver
 }
 
-func nextHeadOutOfBounds(snake *models.Snake, mapSize models.Point) bool {
-	if len(snake.Body) == 0 {
-		return false
-	}
-	head := snake.Body[0]
-	switch snake.Direction {
-	case models.Up:
-		head.Y--
-	case models.Down:
-		head.Y++
-	case models.Left:
-		head.X--
-	case models.Right:
-		head.X++
-	}
+func outOfBounds(head, mapSize models.Point) bool {
 	return head.X < 0 || head.X >= mapSize.X || head.Y < 0 || head.Y >= mapSize.Y
 }
 
@@ -558,8 +574,11 @@ func (gs *GameService) checkCollisionsWithPrevHeads(room *models.Room, prevHeads
 		}
 		head := snake.Body[0]
 
-		if hits[head] || head.X < 0 || head.X >= room.MapSize.X || head.Y < 0 || head.Y >= room.MapSize.Y {
+		if snake.ObstacleHit != nil || hits[head] || outOfBounds(head, room.MapSize) {
 			snake.KillIfUnshielded()
+		}
+		if snake.ObstacleHit != nil {
+			snake.TickEffects()
 		}
 	}
 
@@ -584,13 +603,14 @@ func (gs *GameService) generateFood(room *models.Room) {
 		return
 	}
 
-	occupiedCount := len(room.Foods)
+	occupiedCount := len(room.Foods) + len(room.Obstacles)
 	maxSnakeLen := 0
 	for _, snake := range room.Players {
 		occupiedCount += len(snake.Body)
 		maxSnakeLen = max(maxSnakeLen, len(snake.Body))
 	}
 	occupiedPoints := make([]models.Point, 0, occupiedCount)
+	occupiedPoints = append(occupiedPoints, room.Obstacles...)
 	var snakeHeads []models.Point
 	for _, snake := range room.Players {
 		occupiedPoints = append(occupiedPoints, snake.Body...)
@@ -637,23 +657,5 @@ func (gs *GameService) buildInitialBody(startPos models.Point, direction models.
 }
 
 func (gs *GameService) findStartPosition(playerIndex int) (models.Point, models.Direction) {
-	w := gs.config.MapWidth
-	h := gs.config.MapHeight
-	positions := []models.Point{
-		{X: w / 4, Y: h / 2},
-		{X: 3 * w / 4, Y: h / 2},
-		{X: w / 4, Y: h / 4},
-		{X: 3 * w / 4, Y: 3 * h / 4},
-	}
-	directions := []models.Direction{
-		models.Right,
-		models.Left,
-		models.Right,
-		models.Left,
-	}
-
-	if playerIndex >= len(positions) {
-		playerIndex = len(positions) - 1
-	}
-	return positions[playerIndex], directions[playerIndex]
+	return models.SpawnPosition(models.Point{X: gs.config.MapWidth, Y: gs.config.MapHeight}, min(playerIndex, 3))
 }

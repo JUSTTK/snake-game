@@ -1,6 +1,41 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Snake game e2e', () => {
+  test('remembers the layout, marks the obstacle hit and clears it on retry', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error' && /WebGL|shader/i.test(msg.text())) errors.push(msg.text());
+    });
+    await page.goto('/single-player');
+    const walls = page.locator('[data-layer="obstacles"]');
+    const change = page.getByRole('button', { name: '更换布局' });
+    const level = page.getByRole('button', { name: '困难' });
+    await expect(walls).toBeAttached();
+    await level.click();
+    await change.click();
+    const preview = await walls.getAttribute('d');
+    await page.reload();
+    await expect(level).toHaveAttribute('aria-pressed', 'true');
+    await expect(walls).toHaveAttribute('d', preview!);
+    await change.click();
+    await change.click();
+    await page.getByRole('button', { name: '标准' }).click();
+    // On the first layout the obstacle is three steps north of spawn.
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1500));
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowUp');
+    await page.clock.runFor(310);
+    await expect(page.locator('.barrier-alert')).toContainText('1 格');
+    await page.clock.runFor(150);
+    await expect(page.locator('.result')).toContainText('撞上障碍');
+    await page.keyboard.press('Space');
+    await expect(page.locator('.result')).toHaveCount(0);
+    await expect(page.locator('.barrier-alert')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('persists a livery and changes all camera presets in one canvas', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Food, Room } from '../../types/game';
+import { barrierAlert } from '../../utils/barriers';
 
 interface TacticalRadarProps {
   room: Room;
@@ -25,6 +26,20 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({ room, focusSnakeId
   const vbH = rows * cell;
 
   const primaryFood = room.foods?.[0];
+  const hazard = barrierAlert(
+    room,
+    room.players.find((s) => s.id === focusSnakeId)
+  );
+  const walls = React.useMemo(
+    () =>
+      room.obstacles
+        ?.map(
+          ({ x, y }) =>
+            `M${x * cell + 2} ${y * cell + 0.6}h6l1.4 1.4v6L${x * cell + 8} ${y * cell + 9.4}h-6L${x * cell + 0.6} ${y * cell + 8}v-6z`
+        )
+        .join(''),
+    [room.obstacles]
+  );
 
   return (
     <div className="relative flex h-full w-full flex-col items-center justify-center bg-[#030916] p-3">
@@ -74,6 +89,18 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({ room, focusSnakeId
             strokeWidth="0.6"
           />
 
+          {walls && <path data-layer="obstacles" d={walls} fill="#e9a445" />}
+          {hazard && (
+            <rect
+              x={hazard.cell.x * cell}
+              y={hazard.cell.y * cell}
+              width={cell}
+              height={cell}
+              fill="#ff333e"
+              stroke="#fff"
+              strokeWidth={1.5}
+            />
+          )}
           {/* Food Energy Core Blips */}
           {room.foods?.map((food, idx) => {
             const fx = food.pos.x * cell + cell / 2;
@@ -133,10 +160,10 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({ room, focusSnakeId
 
       {/* Bottom radar telemetry strip */}
       <div className="font-mono-tech mt-2 flex w-full max-w-[210px] items-center justify-between text-[10px] text-cyan-300/80">
-        <span>GRID {cols}×{rows}</span>
         <span>
-          {primaryFood ? `CORE [${primaryFood.pos.x}, ${primaryFood.pos.y}]` : 'SCANNING...'}
+          GRID {cols}×{rows}
         </span>
+        <span>{primaryFood ? `CORE [${primaryFood.pos.x}, ${primaryFood.pos.y}]` : 'SCANNING...'}</span>
       </div>
     </div>
   );

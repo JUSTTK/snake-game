@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
 	"snake-game/internal/config"
 	"snake-game/internal/handlers"
+	"snake-game/internal/models"
 	"snake-game/internal/services"
 	"strings"
 	"testing"
@@ -21,9 +24,12 @@ type apiResponse map[string]interface{}
 
 func newE2EServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	return newServerWithService(t, services.NewGameService(config.Load()))
+}
 
+func newServerWithService(t *testing.T, gameService *services.GameService) *httptest.Server {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
-	gameService := services.NewGameService(config.Load())
 	roomHandler := handlers.NewRoomHandler(gameService)
 	webSocketHandler := handlers.NewHTTPWebSocketHandler(gameService, config.Load())
 	t.Cleanup(gameService.Shutdown)
@@ -111,6 +117,7 @@ func TestBackendE2EHealthAndRoomLifecycle(t *testing.T) {
 		Data struct {
 			RoomID      string `json:"room_id"`
 			PlayerCount int    `json:"player_count"`
+			Obstacles   []any  `json:"obstacles"`
 		} `json:"data"`
 	}
 	if err := conn.ReadJSON(&state); err != nil {
@@ -124,6 +131,9 @@ func TestBackendE2EHealthAndRoomLifecycle(t *testing.T) {
 	}
 	if state.Data.RoomID != roomID {
 		t.Fatalf("expected room id %s, got %s", roomID, state.Data.RoomID)
+	}
+	if len(state.Data.Obstacles) == 0 || !reflect.DeepEqual(state.Data.Obstacles, room["obstacles"]) {
+		t.Fatal("websocket and REST create disagree on arena geometry")
 	}
 
 	if err := conn.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME"}); err != nil {
@@ -145,6 +155,10 @@ func TestBackendE2EHealthAndRoomLifecycle(t *testing.T) {
 	rooms, ok := listed["rooms"].([]interface{})
 	if !ok || len(rooms) != 1 {
 		t.Fatalf("expected one room in list response, got %v", listed["rooms"])
+	}
+	listedRoom, ok := rooms[0].(map[string]any)
+	if !ok || !reflect.DeepEqual(listedRoom["obstacles"], room["obstacles"]) {
+		t.Fatal("REST list lost arena geometry")
 	}
 }
 
@@ -200,21 +214,24 @@ func TestBackendE2EWebSocketValidationAndPing(t *testing.T) {
 	}
 }
 
+func joinPlayer(t *testing.T, server *httptest.Server, roomID, id string) *websocket.Conn {
+	t.Helper()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?room_id=" + roomID + "&player_id=" + id + "&player_name=" + id
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	return conn
+}
+
 func TestMultiplayerStateBroadcast(t *testing.T) {
 	// Keep timer-driven movement out of this test of command broadcasts.
 	t.Setenv("GAME_UPDATE_INTERVAL", "30000")
 	server := newE2EServer(t)
 	defer server.Close()
-	join := func(id string) *websocket.Conn {
-		t.Helper()
-		wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws?room_id=duel&player_id=" + id + "&player_name=" + id
-		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		return conn
-	}
+	var obstacles []any
 	expect := func(conn *websocket.Conn, gameState string, count int) {
 		t.Helper()
 		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -232,10 +249,16 @@ func TestMultiplayerStateBroadcast(t *testing.T) {
 		if !ok || len(players) != count {
 			t.Fatalf("expected %d players, got %+v", count, data["players"])
 		}
+		if obstacles == nil {
+			obstacles, _ = data["obstacles"].([]any)
+		}
+		if len(obstacles) == 0 || !reflect.DeepEqual(obstacles, data["obstacles"]) {
+			t.Fatalf("inconsistent arena in %s broadcast", gameState)
+		}
 	}
-	a := join("a")
+	a := joinPlayer(t, server, "duel", "a")
 	expect(a, "WAITING", 1)
-	b := join("b")
+	b := joinPlayer(t, server, "duel", "b")
 	expect(a, "WAITING", 2)
 	expect(b, "WAITING", 2)
 	if err := a.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME"}); err != nil {
@@ -252,4 +275,47 @@ func TestMultiplayerStateBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(a, "FINISHED", 1)
+}
+
+func TestMultiplayerObstacleImpact(t *testing.T) {
+	t.Setenv("GAME_UPDATE_INTERVAL", "50")
+	gs := services.NewGameService(config.Load())
+	room := gs.CreateRoomWithID("impact", "impact")
+	// Place a fixture immediately ahead of player A so this test needs no
+	// timing-dependent turn between two ticks.
+	start, dir := models.SpawnPosition(room.MapSize, 0)
+	wall := start.Step(dir)
+	room.Obstacles = []models.Point{wall}
+	server := newServerWithService(t, gs)
+	defer server.Close()
+	read := func(c *websocket.Conn) models.Room {
+		t.Helper()
+		var msg struct {
+			Type string      `json:"type"`
+			Data models.Room `json:"data"`
+		}
+		if err := c.ReadJSON(&msg); err != nil || msg.Type != "GAME_STATE" {
+			t.Fatalf("expected GAME_STATE, got %s (%v)", msg.Type, err)
+		}
+		return msg.Data
+	}
+	a := joinPlayer(t, server, "impact", "a")
+	read(a)
+	b := joinPlayer(t, server, "impact", "b")
+	read(b)
+	read(a)
+	if err := a.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*websocket.Conn{a, b} {
+		state := read(c)
+		if state.GameState == models.Playing {
+			state = read(c)
+		}
+		p := state.GetSnake("a")
+		if state.GameState != models.Finished || !slices.Equal(state.Obstacles, []models.Point{wall}) ||
+			p == nil || p.Alive || p.ObstacleHit == nil || *p.ObstacleHit != wall || p.Body[0] != start {
+			t.Fatalf("missing or incorrect collision broadcast: %+v, player %+v", state, p)
+		}
+	}
 }

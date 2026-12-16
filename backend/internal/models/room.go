@@ -15,26 +15,30 @@ const (
 )
 
 type Room struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	GameState     GameState  `json:"game_state"`
-	Players       []*Snake   `json:"players"`
-	Foods         []*Food    `json:"foods"`
-	MapSize       Point      `json:"map_size"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	GameStartTime *time.Time `json:"game_start_time"`
-	GameEndTime   *time.Time `json:"game_end_time"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	GameState      GameState `json:"game_state"`
+	Players        []*Snake  `json:"players"`
+	Foods          []*Food   `json:"foods"`
+	Obstacles      []Point   `json:"obstacles"`
+	obstacleLayout int
+	MapSize        Point      `json:"map_size"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	GameStartTime  *time.Time `json:"game_start_time"`
+	GameEndTime    *time.Time `json:"game_end_time"`
 }
 
 func NewRoom(name string, mapWidth, mapHeight int) *Room {
+	size := Point{X: mapWidth, Y: mapHeight}
 	return &Room{
 		ID:        uuid.New().String(),
 		Name:      name,
 		GameState: Waiting,
 		Players:   make([]*Snake, 0),
 		Foods:     make([]*Food, 0),
-		MapSize:   Point{X: mapWidth, Y: mapHeight},
+		MapSize:   size,
+		Obstacles: arenaObstacles(size, 0),
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	}

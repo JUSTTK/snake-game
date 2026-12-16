@@ -29,6 +29,7 @@ type gameStatePayload struct {
 	GameState    models.GameState `json:"game_state"`
 	Players      []*models.Snake  `json:"players"`
 	Foods        []*models.Food   `json:"foods"`
+	Obstacles    []models.Point   `json:"obstacles"`
 	MapSize      models.Point     `json:"map_size"`
 	PlayerCount  int              `json:"player_count"`
 	TickInterval int              `json:"tick_interval"`
@@ -392,6 +393,7 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 			GameState:    room.GameState,
 			Players:      room.Players,
 			Foods:        room.Foods,
+			Obstacles:    room.Obstacles,
 			MapSize:      room.MapSize,
 			PlayerCount:  len(room.Players),
 			TickInterval: h.gameService.GetUpdateInterval(),

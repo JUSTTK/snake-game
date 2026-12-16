@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import type { Direction, Room } from '../../types/game';
+import { barrierAlert } from '../../utils/barriers';
 import { CameraMode, VIEW_MODE_LABELS, VIEW_MODES, ViewMode } from './CameraController';
 import { ThreeJSGameBoard } from './ThreeJSGameBoard';
 
@@ -25,8 +26,10 @@ export const MultiViewBoard: React.FC<MultiViewBoardProps> = ({
   onSwipe,
 }) => {
   const start = useRef<{ x: number; y: number } | null>(null);
+  const focus = room.players.find((s) => s.id === focusSnakeId);
+  const hazard = barrierAlert(room, focus);
   return (
-    <section className="viewport">
+    <section className="viewport" data-overview={selectedView === 'top' && cameraMode === 'comfort'}>
       <div className="cameras" aria-label="游戏视角">
         {VIEW_MODES.map((mode, i) => (
           <button
@@ -74,6 +77,19 @@ export const MultiViewBoard: React.FC<MultiViewBoardProps> = ({
           focusSnakeId={focusSnakeId}
         />
       </div>
+      {hazard && room.game_state === 'PLAYING' && (
+        <div className="barrier-alert" data-urgent={hazard.steps <= 1}>
+          {hazard.steps ? (
+            <>
+              前方障碍 <b>{hazard.steps} 格</b>
+            </>
+          ) : focus?.alive ? (
+            '护盾抵挡 · 立即转向'
+          ) : (
+            '撞上障碍 · 已出局'
+          )}
+        </div>
+      )}
       {overlay}
     </section>
   );

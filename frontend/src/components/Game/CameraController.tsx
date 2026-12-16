@@ -64,23 +64,30 @@ export const CameraController: React.FC<CameraControllerProps> = ({
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
-    // Leave the camera toolbar outside the playable rectangle on the overview.
+    // Reserve the two overlay strips so neither the start button nor an
+    // obstacle warning can cover the outer lanes in full-board mode.
     const toolbar = Math.min(0.22, 68 / size.height);
+    const footer = Math.min(0.18, 61 / size.height);
     const span = map
-      ? cellSize * Math.max((height + 1.6) / (1 - toolbar), (width + 1.6) / aspect)
+      ? cellSize * Math.max((height + 1.6) / (1 - toolbar - footer), (width + 1.6) / aspect)
       : visibleSpan / Math.min(1, Math.max(0.5, aspect * 0.93));
     const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(fov * 0.5)));
-    if (map) desired.set(width * cellSize * 0.5, 0, height * cellSize * 0.5 - span * toolbar * 0.5);
+    if (map) desired.set(width * cellSize * 0.5, 0, height * cellSize * 0.5 - span * (toolbar - footer) * 0.5);
     else desired.fromArray(focusPoint);
     start.copy(look);
     look.lerp(desired, alpha);
-    if (orbit && !changed && lastZoom.current === cameraMode && controls.current) {
+    if (viewMode === 'top') {
+      // The focus already glides in X/Z. Smoothing those axes again would
+      // make lookAt yaw towards the moving focus and rotate the controls.
+      const altitude = THREE.MathUtils.lerp(camera.position.y, look.y + distance, alpha);
+      camera.position.set(look.x, altitude, look.z);
+      camera.rotation.set(-Math.PI / 2, 0, 0);
+    } else if (orbit && !changed && lastZoom.current === cameraMode && controls.current) {
       // Translate the orbit pivot and camera as a pair. Retain user zoom and yaw.
       camera.position.add(look).sub(start);
       controls.current.target.copy(look);
     } else {
-      if (viewMode === 'top') offset.set(0, 1, 0.0001);
-      else if (viewMode === 'perspective') offset.set(-0.2, 0.51, 1);
+      if (viewMode === 'perspective') offset.set(-0.2, 0.51, 1);
       else offset.set(-0.49, 1.19, 1);
       offset.setLength(distance).add(look);
       if (changed || orbit) camera.position.copy(offset);

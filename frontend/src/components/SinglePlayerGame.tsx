@@ -10,10 +10,16 @@ import { SettingsPanel } from './Common/SettingsPanel';
 import { AchievementsPanel, AchievementNotification } from './Common/AchievementsPanel';
 import { soundManager } from '../services/soundManager';
 import { useSettingsStore } from '../store/settingsStore';
-import type { Direction, Room } from '../types/game';
+import type { Direction, Point, Room } from '../types/game';
 import { isTypingTarget } from '../utils/direction';
 import { getLivery } from '../utils/livery';
-import { advanceRound, createRound, directionForKey, queueTurn } from '../utils/singlePlayer';
+import {
+  advanceRound,
+  createRound,
+  directionForKey,
+  queueTurn,
+  type Difficulty,
+} from '../utils/singlePlayer';
 
 export type SinglePlayerGameState = 'idle' | 'playing' | 'paused' | 'gameOver';
 export type SinglePlayerDirection = Direction;
@@ -30,6 +36,29 @@ const ROOM_STATES: Record<SinglePlayerGameState, Room['game_state']> = {
   paused: 'PAUSED',
   gameOver: 'FINISHED',
 };
+
+const levels: Record<Difficulty, string> = { standard: '标准', hard: '困难', extreme: '极限' };
+const layouts = ['折角双墙', '平行闸门', '交错栏道'];
+interface ArenaChoice {
+  difficulty: Difficulty;
+  variant: number;
+}
+function readArena(): ArenaChoice {
+  try {
+    const saved = JSON.parse(localStorage.getItem('snakeArena') ?? 'null');
+    if (
+      saved &&
+      Object.keys(levels).includes(saved.difficulty) &&
+      Number.isInteger(saved.variant) &&
+      layouts[saved.variant]
+    ) {
+      return { difficulty: saved.difficulty, variant: saved.variant };
+    }
+  } catch {
+    // Storage may be disabled.
+  }
+  return { difficulty: 'standard', variant: 0 };
+}
 
 function readHighScore() {
   try {
@@ -48,8 +77,12 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const navigate = useNavigate();
   const [gameState, setGameState] = useState<SinglePlayerGameState>('idle');
   const [startedAt, setStartedAt] = useState(() => new Date());
-  const [round, setRound] = useState(() => createRound(width, height, getLivery().accent));
-  const { snake, food } = round;
+  const [choice, setChoice] = useState(readArena);
+  const [round, setRound] = useState(() =>
+    createRound(width, height, getLivery().accent, choice.difficulty, choice.variant)
+  );
+  const [impact, setImpact] = useState<Point>();
+  const { snake, food, obstacles } = round;
   const score = snake.score;
   const won = food === null;
   const [savedBest] = useState(readHighScore);
@@ -101,9 +134,10 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     const previous = roundRef.current;
     if (!previous.food || !previous.snake.alive) return;
     const direction = turns.current.shift() ?? previous.snake.direction;
-    const { round: next, event } = advanceRound(previous, direction, width, height);
+    const { round: next, event, impact } = advanceRound(previous, direction, width, height);
     roundRef.current = next;
     setRound(next);
+    setImpact(impact);
 
     if (event === 'move') {
       soundManager.playMoveTick();
@@ -145,15 +179,32 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     });
   }, [width, height, savedBest, updateAchievementState]);
 
-  const startGame = useCallback(() => {
-    const initial = createRound(width, height, getLivery().accent);
-    turns.current.length = 0;
-    roundRef.current = initial;
-    setRound(initial);
-    setStartedAt(new Date());
-    setGameState(initial.food ? 'playing' : 'gameOver');
-    soundManager.play('game_start');
-  }, [width, height]);
+  const resetRound = useCallback(
+    ({ difficulty, variant }: ArenaChoice, preview: boolean) => {
+      const initial = createRound(width, height, getLivery().accent, difficulty, variant);
+      turns.current.length = 0;
+      roundRef.current = initial;
+      setRound(initial);
+      setImpact(undefined);
+      setStartedAt(new Date());
+      setGameState(preview ? 'idle' : initial.food ? 'playing' : 'gameOver');
+      if (!preview) soundManager.play('game_start');
+    },
+    [width, height]
+  );
+
+  const startGame = useCallback(() => resetRound(choice, false), [choice, resetRound]);
+  const locked = gameState === 'playing' || gameState === 'paused';
+  const selectArena = (next: ArenaChoice) => {
+    if (locked || (next.difficulty === choice.difficulty && next.variant === choice.variant)) return;
+    setChoice(next);
+    resetRound(next, true);
+    try {
+      localStorage.setItem('snakeArena', JSON.stringify(next));
+    } catch {
+      // Local preferences are optional.
+    }
+  };
 
   const restartGame = startGame;
   const pauseGame = useCallback(() => {
@@ -277,13 +328,14 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       id: 'single-player-room',
       name: '单机模式',
       game_state: ROOM_STATES[gameState],
-      players: [snake],
+      players: [impact ? { ...snake, obstacle_hit: impact } : snake],
+      obstacles,
       foods,
       map_size: { x: width, y: height },
       created_at: startedAt.toISOString(),
       updated_at: new Date().toISOString(),
     }),
-    [width, height, snake, foods, gameState, startedAt]
+    [width, height, snake, foods, obstacles, impact, gameState, startedAt]
   );
 
   const playing = gameState === 'playing';
@@ -303,7 +355,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     <div className="deploy">
       {over && (
         <div className="result">
-          {status} <b>{score} 分</b>
+          {impact ? '撞上障碍' : status} <b>{score} 分</b>
         </div>
       )}
       <button className="mode primary" onClick={paused ? pauseGame : startGame}>
@@ -368,9 +420,38 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
           <section className="map-display">
             <div className="radar-label">
               <Icon name="radar" size={18} /> 战术雷达
+              {!!obstacles.length && <small className="barrier-key">障碍 {obstacles.length} 格</small>}
             </div>
             <TacticalRadar room={room} focusSnakeId={snake.id} />
           </section>
+          {!!obstacles.length && (
+            <section className="layout-settings" aria-label="竞技场布局">
+              <button
+                className="swap-layout"
+                aria-label="更换布局"
+                disabled={locked}
+                title={locked ? '本局结束后可更换布局' : '更换布局'}
+                onClick={() =>
+                  selectArena({ ...choice, variant: (choice.variant + 1) % layouts.length })
+                }
+              >
+                <span>{layouts[choice.variant]}</span>
+                {!locked && <Icon name="reset" size={15} />}
+              </button>
+              <div className="difficulty" role="group" aria-label="障碍难度">
+                {(Object.keys(levels) as Difficulty[]).map((level) => (
+                  <button
+                    key={level}
+                    disabled={locked}
+                    aria-pressed={choice.difficulty === level}
+                    onClick={() => selectArena({ ...choice, difficulty: level })}
+                  >
+                    {levels[level]}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <CameraModeSelector cameraMode={cameraMode} onChange={setCameraMode} />
           <div className="key-guide">
             <span>

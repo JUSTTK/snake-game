@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { Direction, GameState, Room } from '../types/game';
 import { gameAPI } from '../services/api';
 import { soundManager } from '../services/soundManager';
+import { sameBarriers } from '../utils/barriers';
 
 interface GameStateStore {
   room: Room | null;
@@ -107,7 +108,10 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
         const changedState = data.game_state !== previous.gameState;
         const changedRoster = data.players.length !== previous.room?.players.length;
         set({
-          room: data,
+          room:
+            previous.room && data.obstacles && sameBarriers(data.obstacles, previous.room.obstacles)
+              ? { ...data, obstacles: previous.room.obstacles }
+              : data,
           gameState: data.game_state,
           mySnakeId: snake?.id ?? null,
           myPreviousScore: score,

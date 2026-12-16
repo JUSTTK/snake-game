@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Stars } from '@react-three/drei';
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { Direction, Food, Room } from '../../types/game';
+import type { Direction, Food, Point, Room } from '../../types/game';
+import { barrierAlert } from '../../utils/barriers';
+import { ArenaBarriers } from './ArenaBarriers';
 import { useSettingsStore } from '../../store/settingsStore';
 import { CameraController, CameraMode, ViewMode } from './CameraController';
 import { CyberArenaEnvironment } from './CyberArenaEnvironment';
@@ -37,10 +39,33 @@ interface Burst {
   position: [number, number, number];
 }
 
-function Pickups({ foods, cellSize, playing }: { foods: Food[]; cellSize: number; playing: boolean }) {
+function Bursts({
+  foods,
+  cellSize,
+  playing,
+  impact,
+  alive,
+}: {
+  foods: Food[];
+  cellSize: number;
+  playing: boolean;
+  impact?: Point;
+  alive?: boolean;
+}) {
   const previous = useRef(foods);
   const serial = useRef(0);
   const [effects, setEffects] = useState<Burst[]>([]);
+  const x = impact?.x,
+    y = impact?.y;
+  useEffect(() => {
+    if (x === undefined || y === undefined) return;
+    const burst: Burst = {
+      id: ++serial.current,
+      type: alive ? 'special' : 'death',
+      position: [(x + 0.5) * cellSize, 0.64 * cellSize, (y + 0.5) * cellSize],
+    };
+    setEffects((old) => old.concat(burst).slice(-8));
+  }, [x, y, alive, cellSize]);
   useEffect(() => {
     const removed = previous.current.filter(
       (old) => !foods.some((f) => f.pos.x === old.pos.x && f.pos.y === old.pos.y)
@@ -160,7 +185,10 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
             opacity={0.55}
             color="#83cdff"
           />
-          <Pickups
+          <Bursts
+            key={room.created_at}
+            impact={focus?.obstacle_hit}
+            alive={focus?.alive}
             foods={room.foods ?? []}
             playing={room.game_state === 'PLAYING'}
             cellSize={cellSize}
@@ -168,6 +196,14 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
         </>
       )}
       <Deck width={width} height={height} cellSize={cellSize} />
+      {!!room.obstacles?.length && (
+        <ArenaBarriers
+          obstacles={room.obstacles}
+          alert={barrierAlert(room, focus)}
+          cellSize={cellSize}
+          low={low}
+        />
+      )}
       {room.foods?.map((food, i) => (
         <Core key={food.id || i} food={food} cellSize={cellSize} showLight={false} />
       ))}

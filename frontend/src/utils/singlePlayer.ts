@@ -1,15 +1,20 @@
 import { FOOD_CONFIG, type Direction, type Food, type FoodType, type Point, type Snake } from '../types/game';
 import { isReverseDirection, keyToDirection } from './direction';
+import { buildObstacles, type Difficulty } from './obstacles';
 import type { KeyBinding } from '../store/settingsStore';
+
+export type { Difficulty } from './obstacles';
 
 export interface Round {
   snake: Snake & { score: number };
   food: Food | null;
+  obstacles: Point[];
 }
 
 interface Step {
   round: Round;
   event: 'move' | 'blocked' | 'lost' | FoodType;
+  impact?: Point;
 }
 
 const DELTAS: Record<Direction, Point> = {
@@ -39,9 +44,10 @@ function pickFoodType(length: number): FoodType {
 
 // Prefer a clear run to the next food. Even with a single cell free there is
 // no retry limit that can put food inside the snake.
-export function spawnFood(width: number, height: number, body: Point[]): Food | null {
+export function spawnFood(width: number, height: number, body: Point[], obstacles: Point[] = []): Food | null {
   const occupied = new Uint8Array(width * height);
   for (const point of body) occupied[point.y * width + point.x] = 1;
+  for (const point of obstacles) occupied[point.y * width + point.x] = 1;
   const near: number[] = [];
   const far: number[] = [];
   for (let i = 0; i < occupied.length; i++) {
@@ -59,12 +65,15 @@ export function spawnFood(width: number, height: number, body: Point[]): Food | 
   };
 }
 
-export function createRound(width: number, height: number, color: string): Round {
+export function createRound(
+  width: number, height: number, color: string, difficulty: Difficulty = 'standard', variant = 0
+): Round {
   const vertical = width === 1;
   const span = vertical ? height : width;
   const head = Math.max(0, Math.min(span - 2, Math.floor(span / 2)));
   const point = (i: number) => vertical ? { x: 0, y: i } : { x: i, y: Math.floor(height / 2) };
   return {
+    obstacles: buildObstacles(width, height, difficulty, variant),
     snake: {
       id: 'single-player',
       name: '玩家',
@@ -102,24 +111,27 @@ export function queueTurn(turns: Direction[], heading: Direction, next: Directio
 }
 
 export function advanceRound(
-  { snake, food }: Round, direction: Direction, width: number, height: number
+  { snake, food, obstacles = [] }: Omit<Round, 'obstacles'> & { obstacles?: Point[] },
+  direction: Direction, width: number, height: number
 ): Step {
   const delta = DELTAS[direction];
   const x = snake.body[0].x + delta.x;
   const y = snake.body[0].y + delta.y;
   const eaten = food?.pos.x === x && food.pos.y === y ? food.type : null;
   const solidLength = snake.body.length - (eaten ? 0 : 1);
-  const collision = x < 0 || x >= width || y < 0 || y >= height ||
+  const impact = obstacles.find((p) => p.x === x && p.y === y);
+  const collision = impact || x < 0 || x >= width || y < 0 || y >= height ||
     snake.body.some((p, index) => index < solidLength && p.x === x && p.y === y);
 
   if (collision) {
     if (snake.shielded) {
       return {
-        round: { snake: { ...snake, shielded: false, shieldTimer: 0 }, food },
+        round: { snake: { ...snake, shielded: false, shieldTimer: 0 }, food, obstacles },
         event: 'blocked',
+        impact,
       };
     }
-    return { round: { snake: { ...snake, alive: false }, food }, event: 'lost' };
+    return { round: { snake: { ...snake, alive: false }, food, obstacles }, event: 'lost', impact };
   }
 
   const body = [{ x, y }, ...snake.body];
@@ -140,7 +152,7 @@ export function advanceRound(
     slowed: slowTimer > 0,
   };
   return {
-    round: { snake: next, food: eaten ? spawnFood(width, height, body) : food },
+    round: { snake: next, food: eaten ? spawnFood(width, height, body, obstacles) : food, obstacles },
     event: eaten ?? 'move',
   };
 }

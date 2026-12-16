@@ -150,7 +150,7 @@ export function GameUI() {
                   {s.name}
                   {s === me ? ' (你)' : ''}
                 </span>
-                {!s.alive && <small>出局</small>}
+                {!s.alive && <small>{s.obstacle_hit ? '撞上障碍' : '出局'}</small>}
                 <strong>{s.score ?? 0}</strong>
               </div>
             ))}
@@ -164,6 +164,9 @@ export function GameUI() {
           <section className="map-display">
             <div className="radar-label">
               <Icon name="radar" size={18} /> 战术雷达
+              {!!room.obstacles?.length && (
+                <small className="barrier-key">障碍 {room.obstacles.length} 格</small>
+              )}
             </div>
             <TacticalRadar room={room} focusSnakeId={mySnakeId ?? undefined} />
           </section>
@@ -181,7 +184,7 @@ export function GameUI() {
       <footer className="core-guide">
         {room.players.length < 2
           ? '至少 2 人才能开局，邀请好友输入相同的房间 ID。'
-          : '最后一条存活的蛇获胜'}
+          : '避开黄黑障碍 · 最后一条存活的蛇获胜'}
       </footer>
     </main>
   );
