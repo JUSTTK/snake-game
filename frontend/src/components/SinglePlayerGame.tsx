@@ -295,12 +295,32 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     };
   }, [gameState, panelOpen]);
 
+  const moveSnakeRef = useRef(moveSnake);
+  moveSnakeRef.current = moveSnake;
+
   useEffect(() => {
     if (gameState !== 'playing' || panelOpen) return;
-    // Restart always grants a full first step, even during an active game.
-    const timer = window.setInterval(moveSnake, snake.slowed ? 250 : 150);
-    return () => window.clearInterval(timer);
-  }, [gameState, panelOpen, moveSnake, snake.slowed, startedAt]);
+    // Self-scheduling timeout lets slow speed transitions take effect smoothly
+    // on the next beat without resetting the in-flight tick timer, while a
+    // restart (startedAt change) always grants a fresh full first step.
+    let timer: number | null = null;
+    let cancelled = false;
+    const schedule = () => {
+      const delay = roundRef.current.snake.slowed ? 250 : 150;
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        moveSnakeRef.current();
+        if (!cancelled && roundRef.current.snake.alive && roundRef.current.food) {
+          schedule();
+        }
+      }, delay);
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [gameState, panelOpen, startedAt]);
 
   useEffect(() => {
     soundManager.initialize();

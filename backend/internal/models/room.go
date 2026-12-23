@@ -15,23 +15,28 @@ const (
 )
 
 type Room struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	GameState      GameState `json:"game_state"`
-	Players        []*Snake  `json:"players"`
-	Foods          []*Food   `json:"foods"`
-	Obstacles      []Point   `json:"obstacles"`
-	obstacleLayout int
-	MapSize        Point      `json:"map_size"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	GameStartTime  *time.Time `json:"game_start_time"`
-	GameEndTime    *time.Time `json:"game_end_time"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	GameState       GameState `json:"game_state"`
+	Players         []*Snake  `json:"players"`
+	Foods           []*Food   `json:"foods"`
+	Obstacles       []Point   `json:"obstacles"`
+	obstacleLayout  int
+	obstacleIndex   map[Point]int
+	obstacleHeadPtr *Point
+	obstacleLen     int
+	obstacleFirst   Point
+	obstacleLast    Point
+	MapSize         Point      `json:"map_size"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	GameStartTime   *time.Time `json:"game_start_time"`
+	GameEndTime     *time.Time `json:"game_end_time"`
 }
 
 func NewRoom(name string, mapWidth, mapHeight int) *Room {
 	size := Point{X: mapWidth, Y: mapHeight}
-	return &Room{
+	room := &Room{
 		ID:        uuid.New().String(),
 		Name:      name,
 		GameState: Waiting,
@@ -42,6 +47,55 @@ func NewRoom(name string, mapWidth, mapHeight int) *Room {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	}
+	room.rebuildObstacleIndex()
+	return room
+}
+
+func (r *Room) rebuildObstacleIndex() {
+	n := len(r.Obstacles)
+	if n == 0 {
+		r.obstacleIndex = nil
+		r.obstacleHeadPtr = nil
+		r.obstacleLen = 0
+		r.obstacleFirst = Point{}
+		r.obstacleLast = Point{}
+		return
+	}
+	idx := make(map[Point]int, n)
+	for i, p := range r.Obstacles {
+		idx[p] = i
+	}
+	r.obstacleIndex = idx
+	r.obstacleHeadPtr = &r.Obstacles[0]
+	r.obstacleLen = n
+	r.obstacleFirst = r.Obstacles[0]
+	r.obstacleLast = r.Obstacles[n-1]
+}
+
+// ObstacleAt returns the index of p in r.Obstacles in O(1), lazily refreshing
+// the lookup index if r.Obstacles was replaced or mutated in place.
+func (r *Room) ObstacleAt(p Point) int {
+	n := len(r.Obstacles)
+	if n == 0 {
+		return -1
+	}
+	if r.obstacleIndex == nil ||
+		r.obstacleLen != n ||
+		r.obstacleHeadPtr != &r.Obstacles[0] ||
+		r.obstacleFirst != r.Obstacles[0] ||
+		r.obstacleLast != r.Obstacles[n-1] {
+		r.rebuildObstacleIndex()
+	}
+	if i, ok := r.obstacleIndex[p]; ok {
+		return i
+	}
+	return -1
+}
+
+// SetObstacles replaces the obstacle slice and immediately refreshes the O(1) index.
+func (r *Room) SetObstacles(obstacles []Point) {
+	r.Obstacles = obstacles
+	r.rebuildObstacleIndex()
 }
 
 func NewRoomWithID(id, name string, mapWidth, mapHeight int) *Room {
@@ -63,7 +117,9 @@ func (r *Room) AddPlayer(snake *Snake, maxPlayers int) bool {
 func (r *Room) RemovePlayer(playerID string) {
 	for i, player := range r.Players {
 		if player.PlayerID == playerID {
-			r.Players = append(r.Players[:i], r.Players[i+1:]...)
+			copy(r.Players[i:], r.Players[i+1:])
+			r.Players[len(r.Players)-1] = nil
+			r.Players = r.Players[:len(r.Players)-1]
 			r.UpdatedAt = time.Now()
 			return
 		}
@@ -77,7 +133,9 @@ func (r *Room) RemovePlayer(playerID string) {
 func (r *Room) RemoveSnakeByID(snakeID string) {
 	for i, player := range r.Players {
 		if player.ID == snakeID {
-			r.Players = append(r.Players[:i], r.Players[i+1:]...)
+			copy(r.Players[i:], r.Players[i+1:])
+			r.Players[len(r.Players)-1] = nil
+			r.Players = r.Players[:len(r.Players)-1]
 			r.UpdatedAt = time.Now()
 			return
 		}

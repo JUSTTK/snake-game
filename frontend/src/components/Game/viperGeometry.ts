@@ -57,10 +57,12 @@ class Hull {
   }
 }
 
-export function makeHead(paint: string, accent: string) {
+export function makeHead(paint: string, _accent = '#ffffff') {
+  void _accent;
   const hull = new Hull();
   const lights = new Hull();
   const jaw = new Hull();
+  const trim = new Hull();
 
   // Recessed optical mask and narrow, chamfered nose.
   hull.loft(rubber, [
@@ -140,7 +142,7 @@ export function makeHead(paint: string, accent: string) {
       [-0.07, 0.052, 0.064, -0.121, s * 0.49],
       [0.175, 0.02, 0.024, -0.131, s * 0.447],
     ]);
-    hull.loft(accent, [
+    trim.loft('#ffffff', [
       [-0.709, 0.011, 0.02, 0.12, s * 0.486],
       [-0.49, 0.05, 0.068, 0.123, s * 0.544],
       [-0.35, 0.028, 0.03, 0.131, s * 0.571],
@@ -180,12 +182,14 @@ export function makeHead(paint: string, accent: string) {
       );
     }
   }
-  return { shell: hull.build(), leds: lights.build(), jaw: jaw.build() };
+  return { shell: hull.build(), leds: lights.build(), jaw: jaw.build(), trim: trim.build() };
 }
 
-export function makeVertebra(paint: string, accent: string, detailed: boolean) {
+export function makeVertebra(paint: string, _accent: string, detailed: boolean) {
+  void _accent;
   const hull = new Hull();
   const lights = new Hull();
+  const trim = new Hull();
   const n = detailed ? 32 : 16;
   // Flexible black bellows, exposed collar and per-segment illuminated gasket.
   hull.loft(
@@ -292,8 +296,8 @@ export function makeVertebra(paint: string, accent: string, detailed: boolean) {
     0.6,
     8
   );
-  hull.loft(
-    accent,
+  trim.loft(
+    '#ffffff',
     [
       [-0.15, 0.104, 0.019, -0.322],
       [0.085, 0.177, 0.03, -0.33],
@@ -302,5 +306,5 @@ export function makeVertebra(paint: string, accent: string, detailed: boolean) {
     0.65,
     8
   );
-  return { shell: hull.build(), leds: lights.build() };
+  return { shell: hull.build(), leds: lights.build(), trim: trim.build() };
 }

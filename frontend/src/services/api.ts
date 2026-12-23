@@ -2,11 +2,33 @@ import type { Room, WebSocketMessage } from '../types/game';
 
 const JOIN_TIMEOUT = 10_000;
 const MAX_RETRIES = 5;
+const MAX_PENDING_BLOBS = 16;
+
+function generateSessionToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function serverError(data: unknown): string {
   switch (data) {
     case 'Failed to join room':
       return '无法加入房间，请检查房间是否已满，或更换房间 ID。';
+    case 'Player ID is already in use':
+      return '该玩家 ID 已在房间中使用，请更换玩家 ID。';
+    case 'Game already in progress':
+      return '该房间对局正在进行中，请等待本局结束或更换房间 ID。';
+    case 'Server room limit reached':
+      return '服务器当前房间数已达上限，请稍后再试。';
     case 'At least two players are required':
       return '至少需要两名玩家才能开始对局。';
     case 'Please wait before changing game state':
@@ -26,7 +48,12 @@ export class GameAPI {
   private deadline?: number;
   private heartbeat?: number;
 
-  private buildWebSocketUrl(roomID: string, playerID: string, playerName: string): string {
+  private buildWebSocketUrl(
+    roomID: string,
+    playerID: string,
+    playerName: string,
+    sessionToken: string
+  ): string {
     const configuredUrl = import.meta.env.VITE_WS_URL?.trim() || '/ws';
     const url = new URL(configuredUrl, window.location.href);
     if (url.protocol === 'http:') url.protocol = 'ws:';
@@ -34,13 +61,15 @@ export class GameAPI {
     url.searchParams.set('room_id', roomID);
     url.searchParams.set('player_id', playerID);
     url.searchParams.set('player_name', playerName);
+    url.searchParams.set('session_token', sessionToken);
     return url.toString();
   }
 
   connect(roomID: string, playerID: string, playerName: string): Promise<void> {
     this.cancel();
     return new Promise((resolve, reject) => {
-      const url = this.buildWebSocketUrl(roomID, playerID, playerName);
+      const sessionToken = generateSessionToken();
+      const url = this.buildWebSocketUrl(roomID, playerID, playerName, sessionToken);
       this.rejectJoin = reject;
       let retries = 0;
 
@@ -108,14 +137,32 @@ export class GameAPI {
           this.gameStateCallback?.(message);
         };
 
-        // Preserve wire order when a binary frame needs asynchronous decoding.
-        // The socket identity check in receive also drops reads from old rooms.
-        let frames = Promise.resolve();
+        // Handle text frames synchronously when no Blob decode is pending so
+        // ordinary ticks avoid per-frame Promise allocations, while keeping
+        // bounded in-order decoding for Blob frames.
+        let pendingBlobs = 0;
+        let frames: Promise<void> | null = null;
         socket.onmessage = ({ data }) => {
-          frames = frames.then(async () => {
-            if (socket !== this.ws) return;
-            receive(data instanceof Blob ? await data.text() : data);
-          }).catch((error) => console.error('处理游戏消息失败', error));
+          if (typeof data === 'string' && frames === null) {
+            receive(data);
+            return;
+          }
+          if (pendingBlobs >= MAX_PENDING_BLOBS) {
+            return;
+          }
+          pendingBlobs++;
+          const base = frames ?? Promise.resolve();
+          const next = base
+            .then(async () => {
+              if (socket !== this.ws) return;
+              receive(data instanceof Blob ? await data.text() : String(data));
+            })
+            .catch((error) => console.error('处理游戏消息失败', error))
+            .finally(() => {
+              pendingBlobs--;
+              if (frames === next) frames = null;
+            });
+          frames = next;
         };
       };
 

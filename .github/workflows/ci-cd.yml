@@ -30,7 +30,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          go-version: '1.23'
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -159,13 +159,15 @@ jobs:
       - name: Compute lowercase image names & branch tag
         id: meta
         shell: bash
+        env:
+          REPO_NAME: ${{ github.repository }}
+          RAW_BRANCH: ${{ github.ref_name }}
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "backend=ghcr.io/${REPO_LOWER}/snake-game-backend" >> $GITHUB_OUTPUT
-          echo "frontend=ghcr.io/${REPO_LOWER}/snake-game-frontend" >> $GITHUB_OUTPUT
-          RAW_BRANCH="${{ github.ref_name }}"
+          REPO_LOWER=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+          echo "backend=ghcr.io/${REPO_LOWER}/snake-game-backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=ghcr.io/${REPO_LOWER}/snake-game-frontend" >> "$GITHUB_OUTPUT"
           SAFE_BRANCH=$(echo "$RAW_BRANCH" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')
-          echo "branch=$SAFE_BRANCH" >> $GITHUB_OUTPUT
+          echo "branch=$SAFE_BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Build & Push Backend
         uses: docker/build-push-action@v5
@@ -213,8 +215,10 @@ jobs:
 
       - name: Configure Docker proxy
         shell: pwsh
+        env:
+          PROXY_URL_VAL: ${{ secrets.PROXY_URL }}
         run: |
-          $proxyUrl = "${{ secrets.PROXY_URL }}"
+          $proxyUrl = $env:PROXY_URL_VAL
           if ([string]::IsNullOrWhiteSpace($proxyUrl)) {
             Write-Host "No proxy configured, skipping"
             exit 0
@@ -242,38 +246,53 @@ jobs:
       - name: Compute project name, ports & image names
         id: project
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REPO_NAME: ${{ github.repository }}
         run: |
-          $branch = "${{ github.ref_name }}"
+          $branch = $env:REF_NAME
           $safeName = ($branch -replace '[^a-zA-Z0-9_-]', '-').ToLower()
           "name=$safeName" >> $env:GITHUB_OUTPUT
 
-          $repoLower = "${{ github.repository }}".ToLower()
+          $repoLower = $env:REPO_NAME.ToLower()
           "backend_image=ghcr.io/${repoLower}/snake-game-backend:${safeName}" >> $env:GITHUB_OUTPUT
           "frontend_image=ghcr.io/${repoLower}/snake-game-frontend:${safeName}" >> $env:GITHUB_OUTPUT
 
           if ($branch -eq "main") {
             "backend_port=8081" >> $env:GITHUB_OUTPUT
             "frontend_port=80" >> $env:GITHUB_OUTPUT
+            "allowed_origins=http://localhost,http://localhost:80,http://localhost:8081" >> $env:GITHUB_OUTPUT
           } elseif ($branch -eq "develop") {
             "backend_port=8082" >> $env:GITHUB_OUTPUT
             "frontend_port=8080" >> $env:GITHUB_OUTPUT
+            "allowed_origins=http://localhost:8080,http://localhost:8082" >> $env:GITHUB_OUTPUT
           } else {
             $hash = $branch.GetHashCode() -band [int]::MaxValue
             $offset = $hash % 100
-            "backend_port=$($offset + 9081)" >> $env:GITHUB_OUTPUT
-            "frontend_port=$($offset + 9000)" >> $env:GITHUB_OUTPUT
+            $bp = $offset + 9081
+            $fp = $offset + 9000
+            "backend_port=$bp" >> $env:GITHUB_OUTPUT
+            "frontend_port=$fp" >> $env:GITHUB_OUTPUT
+            "allowed_origins=http://localhost:${fp},http://localhost:${bp}" >> $env:GITHUB_OUTPUT
           }
 
       - name: Create .env file
         shell: pwsh
+        env:
+          BACKEND_IMAGE: ${{ steps.project.outputs.backend_image }}
+          FRONTEND_IMAGE: ${{ steps.project.outputs.frontend_image }}
+          BACKEND_PORT: ${{ steps.project.outputs.backend_port }}
+          FRONTEND_PORT: ${{ steps.project.outputs.frontend_port }}
+          ALLOWED_ORIGINS: ${{ steps.project.outputs.allowed_origins }}
         run: |
           @"
-          BACKEND_IMAGE=${{ steps.project.outputs.backend_image }}
-          FRONTEND_IMAGE=${{ steps.project.outputs.frontend_image }}
+          BACKEND_IMAGE=$($env:BACKEND_IMAGE)
+          FRONTEND_IMAGE=$($env:FRONTEND_IMAGE)
           GIN_MODE=release
           SERVER_PORT=8081
-          BACKEND_PORT=${{ steps.project.outputs.backend_port }}
-          FRONTEND_PORT=${{ steps.project.outputs.frontend_port }}
+          BACKEND_PORT=$($env:BACKEND_PORT)
+          FRONTEND_PORT=$($env:FRONTEND_PORT)
+          ALLOWED_ORIGINS=$($env:ALLOWED_ORIGINS)
           "@ | Set-Content -Path .env -NoNewline
 
       - name: Pull latest images
@@ -297,8 +316,11 @@ jobs:
           }
 
       - name: Deploy services
+        env:
+          PROJECT_NAME: ${{ steps.project.outputs.name }}
+        shell: pwsh
         run: |
-          docker compose -p snake-game-${{ steps.project.outputs.name }} up -d --force-recreate --remove-orphans
+          docker compose -p "snake-game-$($env:PROJECT_NAME)" up -d --force-recreate --remove-orphans
 
       - name: Health check
         shell: pwsh

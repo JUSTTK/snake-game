@@ -18,7 +18,7 @@ const FOOD_RADAR_COLOR: Record<Food['type'], string> = {
 /**
  * Zero-WebGL, ultra-crisp 2D SVG Cyber Tactical Radar for instant food & snake tracking.
  */
-export const TacticalRadar: React.FC<TacticalRadarProps> = ({ room, focusSnakeId }) => {
+export const TacticalRadar: React.FC<TacticalRadarProps> = React.memo(({ room, focusSnakeId }) => {
   const cols = room.map_size.x || 20;
   const rows = room.map_size.y || 20;
   const cell = 10;
@@ -167,4 +167,4 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = ({ room, focusSnakeId
       </div>
     </div>
   );
-};
+});

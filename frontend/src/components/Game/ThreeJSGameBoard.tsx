@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Stars } from '@react-three/drei';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Direction, Food, Point, Room } from '../../types/game';
 import { barrierAlert } from '../../utils/barriers';
@@ -37,6 +37,29 @@ interface Burst {
   id: number;
   type: ParticleEffectProps['type'];
   position: [number, number, number];
+}
+
+function WebGLContextGuard() {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const onLost = (event: Event) => {
+      event.preventDefault();
+    };
+    canvas.addEventListener('webglcontextlost', onLost, false);
+    return () => canvas.removeEventListener('webglcontextlost', onLost, false);
+  }, [gl]);
+  return null;
+}
+
+function DynamicFog({ near, far }: { near: number; far: number }) {
+  const fogRef = useRef<THREE.Fog>(null);
+  useEffect(() => {
+    if (!fogRef.current) return;
+    fogRef.current.near = near;
+    fogRef.current.far = far;
+  }, [near, far]);
+  return <fog ref={fogRef} attach="fog" args={['#0b1527', near, far]} />;
 }
 
 function Bursts({
@@ -122,6 +145,7 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
   const quality = useSettingsStore((s) => s.graphicsQuality);
   const particles = useSettingsStore((s) => s.particleEffects) && quality === 'high' && !isPreview;
   const low = isPreview || quality === 'low';
+  const paused = room.game_state === 'PAUSED';
   const players = room.players ?? [];
   const focus = players.find((s) => s.id === focusSnakeId) ?? players.find((s) => s.alive !== false);
   const overview = cameraTargetMode === 'overview' || !focus?.body.length;
@@ -129,17 +153,14 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
   const tight = cameraMode === 'tight';
   const [dx, dz] = direction[focus?.direction ?? 'RIGHT'] ?? direction.RIGHT;
   const idle = room.game_state === 'WAITING' && room.id === 'single-player-room';
-  const point: [number, number, number] =
-    overview || !head
-      ? [width * 0.5 * cellSize, 0, height * 0.5 * cellSize]
-      : [
-          (head.x + 0.5 + (idle ? 0 : dx * 1.2)) * cellSize,
-          0.24,
-          (head.y + 0.5 + (idle ? 0 : dz * 1.2)) * cellSize,
-        ];
+  const px = overview || !head ? width * 0.5 * cellSize : (head.x + 0.5 + (idle ? 0 : dx * 1.2)) * cellSize;
+  const py = overview || !head ? 0 : 0.24;
+  const pz = overview || !head ? height * 0.5 * cellSize : (head.y + 0.5 + (idle ? 0 : dz * 1.2)) * cellSize;
+  const point = useMemo<[number, number, number]>(() => [px, py, pz], [px, py, pz]);
   const span = overview
     ? Math.max(width, height) * 1.2
     : (tight ? 6.1 : 8.9) + Math.min(4, (focus?.body.length ?? 0) * 0.074);
+  const hazard = useMemo(() => barrierAlert(room, focus), [room, focus]);
   const gl = useMemo(
     () => ({
       antialias: true,
@@ -157,8 +178,9 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
       gl={gl}
       camera={{ fov: 34, near: 0.1, far: 300 }}
     >
+      <WebGLContextGuard />
       <color attach="background" args={['#080e1b']} />
-      <fog attach="fog" args={['#0b1527', Math.max(32, span * 2.4), Math.max(90, span * 4)]} />
+      <DynamicFog near={Math.max(32, span * 2.4)} far={Math.max(90, span * 4)} />
       <CameraController
         width={width}
         height={height}
@@ -197,12 +219,7 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
       )}
       <Deck width={width} height={height} cellSize={cellSize} />
       {!!room.obstacles?.length && (
-        <ArenaBarriers
-          obstacles={room.obstacles}
-          alert={barrierAlert(room, focus)}
-          cellSize={cellSize}
-          low={low}
-        />
+        <ArenaBarriers obstacles={room.obstacles} alert={hazard} cellSize={cellSize} low={low} />
       )}
       {room.foods?.map((food, i) => (
         <Core key={food.id || i} food={food} cellSize={cellSize} showLight={false} />
@@ -214,6 +231,7 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
             cellSize={cellSize}
             showLight={!low && s === focus}
             tickIntervalMs={room.tick_interval}
+            paused={paused}
           />
           {!low && s.alive !== false && <SnakeTrail snake={s} cellSize={cellSize} maxTrailLength={5} />}
         </React.Fragment>

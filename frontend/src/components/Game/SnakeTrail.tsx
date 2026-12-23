@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Point, Snake } from '../../types/game';
@@ -15,18 +15,64 @@ interface TrailNode {
   createdAt: number;
 }
 
+const trailVertex = `
+  attribute float aOpacity;
+  varying float vOpacity;
+  void main() {
+    vOpacity = aOpacity;
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  }
+`;
+
+const trailFragment = `
+  uniform vec3 tint;
+  varying float vOpacity;
+  void main() {
+    if (vOpacity <= 0.001) discard;
+    gl_FragColor = vec4(tint, vOpacity);
+  }
+`;
+
 /**
- * Leak-free Tron-style neon floor afterimage trail using a fixed pool of meshes.
+ * Leak-free Tron-style neon floor afterimage trail batched into a single
+ * InstancedMesh backed by a fixed ring buffer (1 draw call, zero per-tick GC).
  */
-export const SnakeTrail: React.FC<SnakeTrailProps> = ({
+export const SnakeTrail: React.FC<SnakeTrailProps> = React.memo(({
   snake,
   cellSize,
   maxTrailLength = 8,
 }) => {
-  const nodesRef = useRef<TrailNode[]>([]);
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const ringRef = useRef<TrailNode[]>([]);
+  const cursorRef = useRef(0);
+  const countRef = useRef(0);
   const lastHeadKeyRef = useRef<string>('');
-  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const matRefs = useRef<(THREE.MeshBasicMaterial | null)[]>([]);
+
+  const trailColor = snake.shielded
+    ? '#fbbf24'
+    : snake.slowed
+      ? '#38bdf8'
+      : snake.color || '#00f5a0';
+
+  const { geometry, opacityAttr, uniforms, dummy } = useMemo(() => {
+    const geom = new THREE.PlaneGeometry(cellSize * 0.78, cellSize * 0.78);
+    geom.rotateX(-Math.PI / 2);
+    const opacities = new Float32Array(maxTrailLength);
+    const attr = new THREE.InstancedBufferAttribute(opacities, 1);
+    geom.setAttribute('aOpacity', attr);
+    return {
+      geometry: geom,
+      opacityAttr: attr,
+      uniforms: { tint: { value: new THREE.Color(trailColor) } },
+      dummy: new THREE.Object3D(),
+    };
+  }, [cellSize, maxTrailLength]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  useEffect(() => {
+    uniforms.tint.value.set(trailColor);
+  }, [trailColor, uniforms]);
 
   const head: Point | undefined = snake.body?.[0];
   const headX = head?.x;
@@ -38,124 +84,79 @@ export const SnakeTrail: React.FC<SnakeTrailProps> = ({
     if (key === lastHeadKeyRef.current) return;
     lastHeadKeyRef.current = key;
 
+    const ring = ringRef.current;
+    const slot = cursorRef.current;
     const worldX = headX * cellSize + cellSize / 2;
     const worldZ = headY * cellSize + cellSize / 2;
-    nodesRef.current = [
-      { x: worldX, z: worldZ, createdAt: performance.now() },
-      ...nodesRef.current,
-    ].slice(0, maxTrailLength);
+    if (ring[slot]) {
+      ring[slot].x = worldX;
+      ring[slot].z = worldZ;
+      ring[slot].createdAt = performance.now();
+    } else {
+      ring[slot] = { x: worldX, z: worldZ, createdAt: performance.now() };
+    }
+    cursorRef.current = (slot + 1) % maxTrailLength;
+    if (countRef.current < maxTrailLength) {
+      countRef.current++;
+    }
   }, [headX, headY, cellSize, maxTrailLength]);
 
-  const trailColor = snake.shielded
-    ? '#fbbf24'
-    : snake.slowed
-      ? '#38bdf8'
-      : snake.color || '#00f5a0';
-
   useFrame(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
     const now = performance.now();
-    const nodes = nodesRef.current;
+    const ring = ringRef.current;
+    const activeCount = countRef.current;
+    const opacityArray = opacityAttr.array as Float32Array;
+    let visibleAny = false;
 
     for (let i = 0; i < maxTrailLength; i++) {
-      const mesh = meshRefs.current[i];
-      const mat = matRefs.current[i];
-      if (!mesh || !mat) continue;
-
-      const node = nodes[i];
+      const node = i < activeCount ? ring[i] : undefined;
       if (!node) {
-        mesh.visible = false;
+        opacityArray[i] = 0;
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
 
       const age = (now - node.createdAt) / 1000;
       const maxAge = 1.1;
       if (age >= maxAge) {
-        mesh.visible = false;
+        opacityArray[i] = 0;
+        dummy.scale.setScalar(0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
         continue;
       }
 
+      visibleAny = true;
       const life = 1 - age / maxAge;
-      mesh.visible = true;
-      mesh.position.set(node.x, 0.015, node.z);
       const scale = 0.45 + life * 0.45;
-      mesh.scale.set(scale, 1, scale);
-      mat.opacity = life * 0.34;
+      dummy.position.set(node.x, 0.015, node.z);
+      dummy.scale.set(scale, 1, scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      opacityArray[i] = life * 0.34;
+    }
+
+    mesh.visible = visibleAny;
+    if (visibleAny) {
+      mesh.instanceMatrix.needsUpdate = true;
+      opacityAttr.needsUpdate = true;
     }
   });
 
   return (
-    <group>
-      {Array.from({ length: maxTrailLength }, (_, i) => (
-        <mesh
-          key={`trail-${i}`}
-          ref={(el) => {
-            meshRefs.current[i] = el;
-          }}
-          rotation={[-Math.PI / 2, 0, 0]}
-          visible={false}
-        >
-          <planeGeometry args={[cellSize * 0.78, cellSize * 0.78]} />
-          <meshBasicMaterial
-            ref={(el) => {
-              matRefs.current[i] = el;
-            }}
-            color={trailColor}
-            transparent
-            opacity={0}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
-    </group>
+    <instancedMesh ref={meshRef} args={[geometry, undefined, maxTrailLength]} frustumCulled={false}>
+      <shaderMaterial
+        uniforms={uniforms}
+        vertexShader={trailVertex}
+        fragmentShader={trailFragment}
+        transparent
+        blending={THREE.AdditiveBlending}
+        depthWrite={false}
+      />
+    </instancedMesh>
   );
-};
-
-interface SnakeGlowTrailProps {
-  snake: Snake;
-  cellSize: number;
-  intensity?: number;
-}
-
-/**
- * Subtle under-body cybernetic neon ground reflection aura following the snake segments.
- */
-export const SnakeGlowTrail: React.FC<SnakeGlowTrailProps> = ({
-  snake,
-  cellSize,
-  intensity = 0.22,
-}) => {
-  const glowColor = snake.shielded
-    ? '#fbbf24'
-    : snake.slowed
-      ? '#38bdf8'
-      : snake.color || '#00f5a0';
-
-  if (!snake.body || snake.body.length === 0) return null;
-
-  return (
-    <group>
-      {snake.body.slice(0, 12).map((segment, index) => {
-        const x = segment.x * cellSize + cellSize / 2;
-        const z = segment.y * cellSize + cellSize / 2;
-        const fade = Math.max(0.15, 1 - index * 0.08);
-        return (
-          <mesh
-            key={`glow-${snake.id}-${index}`}
-            position={[x, 0.012, z]}
-            rotation={[-Math.PI / 2, 0, 0]}
-          >
-            <circleGeometry args={[cellSize * (index === 0 ? 0.65 : 0.48), 20]} />
-            <meshBasicMaterial
-              color={glowColor}
-              transparent
-              opacity={intensity * fade}
-              blending={THREE.AdditiveBlending}
-              depthWrite={false}
-            />
-          </mesh>
-        );
-      })}
-    </group>
-  );
-};
+});

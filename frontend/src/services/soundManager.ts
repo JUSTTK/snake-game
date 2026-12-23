@@ -22,6 +22,7 @@ class SoundManager {
   private musicEnabled = true;
   private musicVolume = 0.28;
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
   private backgroundMusicActive = false;
   private audioContext: AudioContext | null = null;
   private effectsGain: GainNode | null = null;
@@ -117,6 +118,10 @@ class SoundManager {
 
     oscillator.connect(gainNode);
     gainNode.connect(this.effectsGain);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gainNode.disconnect();
+    };
     oscillator.start(startAt);
     oscillator.stop(endAt + 0.01);
   }
@@ -150,13 +155,35 @@ class SoundManager {
 
       oscillator.connect(gainNode);
       gainNode.connect(this.musicGain!);
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gainNode.disconnect();
+      };
       oscillator.start(startAt);
       oscillator.stop(releaseAt + 0.03);
     });
   }
 
+  private stopMusicTimer() {
+    if (this.musicLoopTimer !== null) {
+      window.clearTimeout(this.musicLoopTimer);
+      this.musicLoopTimer = null;
+    }
+  }
+
+  private syncMusicPlayback() {
+    if (!this.backgroundMusicActive || !this.musicEnabled || !this.enabled) {
+      this.stopMusicTimer();
+      return;
+    }
+    if (this.musicLoopTimer === null) {
+      this.scheduleMusicLoop();
+    }
+  }
+
   private scheduleMusicLoop() {
     if (!this.backgroundMusicActive || !this.musicEnabled || !this.enabled) {
+      this.stopMusicTimer();
       return;
     }
 
@@ -168,13 +195,17 @@ class SoundManager {
     this.musicStep += 1;
 
     this.musicLoopTimer = window.setTimeout(() => {
+      this.musicLoopTimer = null;
       this.scheduleMusicLoop();
     }, 340);
   }
 
-  async initialize(): Promise<void> {
+  initialize(): Promise<void> {
     if (this.initialized) {
-      return;
+      return Promise.resolve();
+    }
+    if (this.initPromise) {
+      return this.initPromise;
     }
 
     this.ensureAudioContext();
@@ -184,24 +215,35 @@ class SoundManager {
       const promise = new Promise<void>((resolve) => {
         const audio = new Audio(path);
         audio.volume = this.masterVolume;
-        audio.addEventListener('canplaythrough', () => {
-          this.sounds.set(type as SoundType, audio);
+        let settled = false;
+        const finish = (loaded: boolean) => {
+          if (settled) return;
+          settled = true;
+          if (loaded) {
+            this.sounds.set(type as SoundType, audio);
+          } else {
+            console.warn(`Failed to load sound: ${path}`);
+          }
           resolve();
-        });
-        audio.addEventListener('error', () => {
-          console.warn(`Failed to load sound: ${path}`);
-          resolve();
-        });
+        };
+        audio.addEventListener('canplaythrough', () => finish(true), { once: true });
+        audio.addEventListener('error', () => finish(false), { once: true });
       });
       loadPromises.push(promise);
     }
 
-    try {
-      await Promise.all(loadPromises);
-      this.initialized = true;
-    } catch (error) {
-      console.error('Error initializing sounds:', error);
-    }
+    this.initPromise = Promise.all(loadPromises)
+      .then(() => {
+        this.initialized = true;
+      })
+      .catch((error) => {
+        console.error('Error initializing sounds:', error);
+      })
+      .finally(() => {
+        this.initPromise = null;
+      });
+
+    return this.initPromise;
   }
 
   play(soundType: SoundType): void {
@@ -257,25 +299,12 @@ class SoundManager {
 
   setBackgroundMusicActive(active: boolean) {
     this.backgroundMusicActive = active;
-
-    if (!active || !this.enabled || !this.musicEnabled) {
-      if (this.musicLoopTimer !== null) {
-        window.clearTimeout(this.musicLoopTimer);
-        this.musicLoopTimer = null;
-      }
-      return;
-    }
-
-    if (this.musicLoopTimer === null) {
-      this.scheduleMusicLoop();
-    }
+    this.syncMusicPlayback();
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) {
-      this.setBackgroundMusicActive(false);
-    }
+    this.syncMusicPlayback();
   }
 
   isEnabled(): boolean {
@@ -298,11 +327,7 @@ class SoundManager {
 
   setMusicEnabled(enabled: boolean) {
     this.musicEnabled = enabled;
-    if (!enabled) {
-      this.setBackgroundMusicActive(false);
-    } else if (this.backgroundMusicActive) {
-      this.scheduleMusicLoop();
-    }
+    this.syncMusicPlayback();
   }
 
   setMusicVolume(volume: number) {
@@ -326,6 +351,7 @@ class SoundManager {
     this.setVolume(config.volume);
     this.musicEnabled = config.musicEnabled;
     this.setMusicVolume(config.musicVolume);
+    this.syncMusicPlayback();
   }
 }
 

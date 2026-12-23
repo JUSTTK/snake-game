@@ -114,27 +114,45 @@ export const AchievementNotification: React.FC = () => {
   const [notifications, setNotifications] = React.useState<{ id: string; name: string; icon: string; shownAt: number }[]>([]);
   const achievements = useSettingsStore((s) => s.achievements);
   const prevUnlockedRef = React.useRef<Set<string>>(new Set());
+  const initializedRef = React.useRef(false);
+  const timersRef = React.useRef<Set<number>>(new Set());
+
+  React.useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
 
   React.useEffect(() => {
     const currentUnlocked = new Set(achievements.filter((a) => a.unlocked).map((a) => a.id));
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      prevUnlockedRef.current = currentUnlocked;
+      return;
+    }
+
     const newlyUnlocked = achievements.filter(
       (a) => a.unlocked && !prevUnlockedRef.current.has(a.id)
     );
 
-    if (newlyUnlocked.length > 0 && prevUnlockedRef.current.size > 0) {
+    if (newlyUnlocked.length > 0) {
+      const now = Date.now();
       const newNotifs = newlyUnlocked.map((a) => ({
         id: a.id,
         name: a.name,
         icon: a.icon,
-        shownAt: Date.now(),
+        shownAt: now,
       }));
       setNotifications((prev) => [...prev, ...newNotifs]);
 
-      setTimeout(() => {
-        setNotifications((prev) =>
-          prev.filter((n) => Date.now() - n.shownAt < 3000)
-        );
+      const idsToRemove = new Set(newNotifs.map((n) => n.id));
+      const timerId = window.setTimeout(() => {
+        timersRef.current.delete(timerId);
+        setNotifications((prev) => prev.filter((n) => !idsToRemove.has(n.id)));
       }, 3500);
+      timersRef.current.add(timerId);
     }
 
     prevUnlockedRef.current = currentUnlocked;

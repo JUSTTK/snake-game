@@ -336,3 +336,173 @@ func TestHandleWebSocket_FullRoomDoesNotLeakConnection(t *testing.T) {
 		t.Errorf("expected 0 leaked connections for full room, got %d", leaked)
 	}
 }
+
+func TestRoomHandler_GetRooms_SanitizesPlayers(t *testing.T) {
+	r, gs := setupRouter()
+	defer gs.Shutdown()
+	room := gs.CreateRoom("secret-room")
+	gs.AddPlayerToRoom(room.ID, "secret-player-id", "Alice")
+
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("GET", "/api/rooms", nil)
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "secret-player-id") {
+		t.Fatalf("GET /api/rooms leaked player_id: %s", w.Body.String())
+	}
+	var payload struct {
+		Rooms []map[string]any `json:"rooms"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil || len(payload.Rooms) != 1 {
+		t.Fatalf("unexpected payload: %v (%s)", err, w.Body.String())
+	}
+	if _, leakedPlayers := payload.Rooms[0]["players"]; leakedPlayers {
+		t.Fatalf("GET /api/rooms must not expose players slice: %+v", payload.Rooms[0])
+	}
+	if payload.Rooms[0]["player_count"] != float64(1) {
+		t.Fatalf("expected player_count=1, got %v", payload.Rooms[0]["player_count"])
+	}
+}
+
+func TestRoomHandler_CreateRoom_RejectsControlCharsAndEnforcesMaxRooms(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := config.Load()
+	cfg.MaxRooms = 1
+	gs := services.NewGameService(cfg)
+	defer gs.Shutdown()
+	rh := NewRoomHandler(gs)
+	r := gin.New()
+	r.POST("/api/rooms", rh.CreateRoom)
+
+	// Control characters / whitespace-only name rejected
+	for _, bad := range []string{`{"name":"   "}`, `{"name":"bad\nname"}`} {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("POST", "/api/rooms", strings.NewReader(bad))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for %s, got %d", bad, w.Code)
+		}
+	}
+
+	// First valid room succeeds, second hits MaxRooms -> 503
+	w1 := httptest.NewRecorder()
+	req1, _ := http.NewRequest("POST", "/api/rooms", strings.NewReader(`{"name":"ok-room"}`))
+	req1.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w1, req1)
+	if w1.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for first room, got %d", w1.Code)
+	}
+
+	w2 := httptest.NewRecorder()
+	req2, _ := http.NewRequest("POST", "/api/rooms", strings.NewReader(`{"name":"second-room"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when MaxRooms reached, got %d", w2.Code)
+	}
+}
+
+func TestHandleWebSocket_SessionTokenPreventsHijackAndMidGameResurrection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cfg := config.Load()
+	cfg.GameUpdateInterval = 60000
+	gs := services.NewGameService(cfg)
+	defer gs.Shutdown()
+	h := NewHTTPWebSocketHandler(gs, cfg)
+	defer h.Shutdown()
+	r := gin.New()
+	r.GET("/ws", h.HandleWebSocket)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	dial := func(query string) *websocket.Conn {
+		t.Helper()
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?" + query
+		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("dial failed: %v", err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		return c
+	}
+
+	// Alice joins with session token.
+	alice := dial("room_id=sec&player_id=alice&player_name=Alice&session_token=tok-alice")
+	var msg WebSocketMessage
+	if err := alice.ReadJSON(&msg); err != nil || msg.Type != "GAME_STATE" {
+		t.Fatalf("alice expected GAME_STATE, got %+v (%v)", msg, err)
+	}
+
+	// Attacker tries to hijack Alice's player_id without her token -> rejected.
+	attacker := dial("room_id=sec&player_id=alice&player_name=Evil&session_token=wrong")
+	if err := attacker.ReadJSON(&msg); err != nil || msg.Type != "ERROR" || msg.Data != "Player ID is already in use" {
+		t.Fatalf("expected hijack rejection, got %+v (%v)", msg, err)
+	}
+
+	// Bob joins and starts the game.
+	bob := dial("room_id=sec&player_id=bob&player_name=Bob&session_token=tok-bob")
+	_ = bob.ReadJSON(&msg)
+	_ = alice.ReadJSON(&msg)
+	if err := alice.WriteJSON(WebSocketMessage{Type: "START_GAME"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = alice.ReadJSON(&msg)
+	_ = bob.ReadJSON(&msg)
+
+	// Newcomer Charlie cannot join mid-match.
+	charlie := dial("room_id=sec&player_id=charlie&player_name=Charlie&session_token=tok-charlie")
+	if err := charlie.ReadJSON(&msg); err != nil || msg.Type != "ERROR" || msg.Data != "Game already in progress" {
+		t.Fatalf("expected mid-game join rejection, got %+v (%v)", msg, err)
+	}
+
+	// Authorized reconnect mid-game re-attaches without resetting snake state.
+	alice2 := dial("room_id=sec&player_id=alice&player_name=Alice&session_token=tok-alice")
+	if err := alice2.ReadJSON(&msg); err != nil || msg.Type != "GAME_STATE" {
+		t.Fatalf("expected authorized reconnect to receive GAME_STATE, got %+v (%v)", msg, err)
+	}
+}
+
+func TestHandleWebSocket_OriginAndConnectionLimit(t *testing.T) {
+	cfg := config.Load()
+	cfg.AllowEmptyOrigin = false
+	reqLocal, _ := http.NewRequest("GET", "/ws", nil)
+	reqLocal.Header.Set("Origin", "http://localhost")
+	if !isOriginAllowed(reqLocal, cfg.AllowedOrigins, cfg.AllowEmptyOrigin) {
+		t.Error("expected http://localhost origin to be allowed by default")
+	}
+
+	reqEmpty, _ := http.NewRequest("GET", "/ws", nil)
+	if isOriginAllowed(reqEmpty, cfg.AllowedOrigins, cfg.AllowEmptyOrigin) {
+		t.Error("expected empty origin to be rejected when AllowEmptyOrigin=false")
+	}
+
+	gin.SetMode(gin.TestMode)
+	cfg.AllowEmptyOrigin = true
+	cfg.MaxConnsPerIP = 1
+	gs := services.NewGameService(cfg)
+	defer gs.Shutdown()
+	h := NewHTTPWebSocketHandler(gs, cfg)
+	defer h.Shutdown()
+	r := gin.New()
+	r.GET("/ws", h.HandleWebSocket)
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?room_id=lim&player_id=p1&player_name=P1"
+	c1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("first dial failed: %v", err)
+	}
+	defer c1.Close()
+
+	wsURL2 := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?room_id=lim&player_id=p2&player_name=P2"
+	_, resp, err := websocket.DefaultDialer.Dial(wsURL2, nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on second connection from same IP, got err=%v resp=%v", err, resp)
+	}
+}

@@ -72,7 +72,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </p>
             </div>
 
-            {this.state.error && (
+            {import.meta.env.DEV && this.state.error && (
               <div className="mb-4 rounded-md p-4" style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)' }}>
                 <p className="mb-2 text-sm font-medium" style={{ color: 'var(--accent-red)' }}>错误信息：</p>
                 <pre className="overflow-x-auto text-xs" style={{ color: 'var(--accent-red)' }}>
@@ -81,7 +81,7 @@ export class ErrorBoundary extends Component<Props, State> {
               </div>
             )}
 
-            {this.state.errorInfo && (
+            {import.meta.env.DEV && this.state.errorInfo && (
               <details className="mb-4">
                 <summary className="cursor-pointer text-sm" style={{ color: 'var(--text-muted)' }}>
                   查看详细堆栈

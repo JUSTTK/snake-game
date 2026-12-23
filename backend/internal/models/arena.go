@@ -18,7 +18,7 @@ const arenaLayouts = 3
 
 func (r *Room) RotateObstacles() {
 	r.obstacleLayout = (r.obstacleLayout + 1) % arenaLayouts
-	r.Obstacles = arenaObstacles(r.MapSize, r.obstacleLayout)
+	r.SetObstacles(arenaObstacles(r.MapSize, r.obstacleLayout))
 }
 
 // Each cluster has a counterpart across the center. On smaller boards we

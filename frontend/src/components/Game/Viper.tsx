@@ -26,43 +26,66 @@ const glowFragment = /* glsl */ `
   }
 `;
 
+const glowVertex = `
+  varying vec2 vUv;
+  void main(){
+    vUv=uv;
+    gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+  }
+`;
+
+const eyeGlowVertex = `
+  varying vec2 vUv;
+  void main(){
+    vUv=uv;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }
+`;
+
 export function Glow({ color, shadow = false }: { color: string; shadow?: boolean }) {
-  const uniforms = useMemo(() => ({ tint: { value: new THREE.Color(color) } }), [color]);
+  const uniforms = useMemo(() => ({ tint: { value: new THREE.Color(color) } }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    uniforms.tint.value.set(color);
+  }, [color, uniforms]);
   return (
     <shaderMaterial
       transparent
       depthWrite={false}
       uniforms={uniforms}
       blending={shadow ? THREE.NormalBlending : THREE.AdditiveBlending}
-      vertexShader={`
-      varying vec2 vUv;
-      void main(){
-        vUv=uv;
-        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
-      }
-    `}
+      vertexShader={glowVertex}
       fragmentShader={glowFragment}
     />
   );
 }
 
-export function ViperHead({
+export const ViperHead = React.memo(function ViperHead({
   paint,
   accent,
   display,
   score,
+  paused = false,
   children,
 }: Finish & {
   display?: boolean;
   score?: number;
+  paused?: boolean;
   children?: React.ReactNode;
 }) {
-  const parts = useGeometry(useMemo(() => makeHead(paint, accent), [paint, accent]));
+  // Only paint is baked into vertex colors; accent is driven by material color
+  // so shield/slow transitions never trigger CPU geometry rebuilds.
+  const parts = useGeometry(useMemo(() => makeHead(paint), [paint]));
+  const eyeUniforms = useMemo(() => ({ tint: { value: new THREE.Color(accent) } }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    eyeUniforms.tint.value.set(accent);
+  }, [accent, eyeUniforms]);
+
   const jaw = useRef<THREE.Group>(null);
   const tongue = useRef<THREE.Group>(null);
   const bite = useRef(0);
   const lastScore = useRef(score);
   useFrame(({ clock }, delta) => {
+    if (paused) return;
     const t = clock.elapsedTime;
     if ((score ?? 0) > (lastScore.current ?? 0)) bite.current = 1;
     lastScore.current = score;
@@ -80,6 +103,9 @@ export function ViperHead({
     <group>
       <mesh geometry={parts.shell}>
         <Ceramic />
+      </mesh>
+      <mesh geometry={parts.trim}>
+        <meshStandardMaterial color={accent} roughness={0.29} metalness={0.46} />
       </mesh>
       <mesh geometry={parts.leds}>
         <meshBasicMaterial color={accent} toneMapped={false} />
@@ -109,9 +135,8 @@ export function ViperHead({
                 transparent
                 depthWrite={false}
                 blending={THREE.AdditiveBlending}
-                uniforms={{ tint: { value: new THREE.Color(accent) } }}
-                vertexShader={`varying vec2 vUv;
-            void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`}
+                uniforms={eyeUniforms}
+                vertexShader={eyeGlowVertex}
                 fragmentShader={glowFragment}
               />
             </mesh>
@@ -158,7 +183,7 @@ export function ViperHead({
       {children}
     </group>
   );
-}
+});
 
 interface BodyProps extends Finish {
   sample: Path;
@@ -166,11 +191,12 @@ interface BodyProps extends Finish {
   display?: boolean;
   detailed?: boolean;
   floor?: boolean;
+  active?: boolean;
 }
 
-// Two instanced draws for all the plates, with one optional contact shadow pass.
-// The path also supplies tangents between cells so the joints bank through a bend.
-export function ViperBody({
+// Instanced draws for all the plates, trim, LEDs and optional contact shadows.
+// The path supplies tangents between cells so joints bank through a bend.
+export const ViperBody = React.memo(function ViperBody({
   sample,
   length,
   paint,
@@ -178,16 +204,24 @@ export function ViperBody({
   display,
   detailed = false,
   floor,
+  active = true,
 }: BodyProps) {
   const parts = useGeometry(
-    useMemo(() => makeVertebra(paint, accent, detailed), [paint, accent, detailed])
+    useMemo(() => makeVertebra(paint, '#ffffff', detailed), [paint, detailed])
   );
   const shell = useRef<THREE.InstancedMesh>(null);
+  const trim = useRef<THREE.InstancedMesh>(null);
   const leds = useRef<THREE.InstancedMesh>(null);
   const shadows = useRef<THREE.InstancedMesh>(null);
+  const needsStaticSync = useRef(true);
   const spacing = display ? 0.39 : 0.5;
   const count = Math.round(length / spacing);
   const capacity = 2 ** Math.ceil(Math.log2(Math.max(16, count + 1)));
+
+  useEffect(() => {
+    needsStaticSync.current = true;
+  }, [count, capacity, parts, floor]);
+
   const scratch = useMemo(
     () => ({
       prev: new THREE.Vector3(),
@@ -199,10 +233,13 @@ export function ViperBody({
     []
   );
   useFrame(({ clock }) => {
-    if (!shell.current || !leds.current) return;
+    if (!shell.current || !trim.current || !leds.current) return;
+    if (!active && !needsStaticSync.current) return;
+    needsStaticSync.current = false;
+
     const t = clock.elapsedTime;
     const { prev, next, pose, base, tint } = scratch;
-    shell.current.count = leds.current.count = count;
+    shell.current.count = trim.current.count = leds.current.count = count;
     if (shadows.current) shadows.current.count = count + 1;
     for (let i = 0; i <= count; i++) {
       const d = i * spacing;
@@ -225,6 +262,7 @@ export function ViperBody({
       if (display) pose.rotateZ(Math.sin(d * 0.58) * 0.46);
       pose.updateMatrix();
       shell.current.setMatrixAt(i - 1, pose.matrix);
+      trim.current.setMatrixAt(i - 1, pose.matrix);
       leds.current.setMatrixAt(i - 1, pose.matrix);
       if (display) {
         // Darken the rear coil where it passes under the raised neck.
@@ -237,6 +275,7 @@ export function ViperBody({
     }
     shell.current.instanceMatrix.needsUpdate = true;
     if (shell.current.instanceColor) shell.current.instanceColor.needsUpdate = true;
+    trim.current.instanceMatrix.needsUpdate = true;
     leds.current.instanceMatrix.needsUpdate = true;
     if (leds.current.instanceColor) leds.current.instanceColor.needsUpdate = true;
     if (shadows.current) shadows.current.instanceMatrix.needsUpdate = true;
@@ -245,6 +284,9 @@ export function ViperBody({
     <group>
       <instancedMesh ref={shell} args={[parts.shell, undefined, capacity]} frustumCulled={false}>
         <Ceramic />
+      </instancedMesh>
+      <instancedMesh ref={trim} args={[parts.trim, undefined, capacity]} frustumCulled={false}>
+        <meshStandardMaterial color={accent} roughness={0.29} metalness={0.46} />
       </instancedMesh>
       <instancedMesh ref={leds} args={[parts.leds, undefined, capacity]} frustumCulled={false}>
         <meshBasicMaterial color={accent} toneMapped={false} />
@@ -262,4 +304,4 @@ export function ViperBody({
       )}
     </group>
   );
-}
+});

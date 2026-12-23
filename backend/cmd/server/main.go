@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,12 +18,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func securityHeadersMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Next()
+	}
+}
+
 func setupFrontendRoutes(r *gin.Engine) {
 	distPath := filepath.Clean("../frontend/dist")
 	indexPath := filepath.Join(distPath, "index.html")
 
 	if _, err := os.Stat(indexPath); err != nil {
-		log.Printf("Frontend dist not found at %s; running API/WebSocket only", indexPath)
+		slog.Info("Frontend dist not found; running API/WebSocket only", "path", indexPath)
 		r.GET("/", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{
 				"service": "snake-game-backend",
@@ -59,6 +69,11 @@ func main() {
 
 	// 设置Gin路由
 	r := gin.Default()
+	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		slog.Error("Failed to configure trusted proxies", "err", err)
+		os.Exit(1)
+	}
+	r.Use(securityHeadersMiddleware())
 
 	// 静态文件服务
 	setupFrontendRoutes(r)
@@ -83,6 +98,7 @@ func main() {
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16, // 64 KiB
 	}
 
 	// 监听中断信号，收到后优雅退出
@@ -90,14 +106,15 @@ func main() {
 	defer stop()
 
 	go func() {
-		log.Printf("Server starting on port %s", cfg.ServerPort)
+		slog.Info("Server starting", "port", cfg.ServerPort)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server error: %v", err)
+			slog.Error("Server error", "err", err)
+			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Print("Shutting down")
+	slog.Info("Shutting down")
 
 	// 先关闭 WebSocket 与游戏循环，否则 Shutdown 会一直等长连接
 	webSocketHandler.Shutdown()
@@ -106,6 +123,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("Graceful shutdown failed: %v", err)
+		slog.Error("Graceful shutdown failed", "err", err)
 	}
 }

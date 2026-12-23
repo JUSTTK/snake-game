@@ -217,11 +217,14 @@ const saveToStorage = (key: string, value: unknown) => {
 
 const loadAchievements = (): Achievement[] => {
   const unlockedMap = loadFromStorage<Record<string, number>>('snake_achievements_unlocked', {});
-  return ACHIEVEMENT_DEFINITIONS.map((def) => ({
-    ...def,
-    unlocked: def.id in unlockedMap,
-    unlockedAt: unlockedMap[def.id] ?? null,
-  }));
+  return ACHIEVEMENT_DEFINITIONS.map((def) => {
+    const has = Object.prototype.hasOwnProperty.call(unlockedMap, def.id);
+    return {
+      ...def,
+      unlocked: has,
+      unlockedAt: has ? unlockedMap[def.id] : null,
+    };
+  });
 };
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
@@ -323,18 +326,23 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   checkAchievements: () => {
     const { achievements, achievementState } = get();
     let changed = false;
+    let unlockedMap: Record<string, number> | null = null;
+    const now = Date.now();
     const updatedAchievements = achievements.map((a) => {
       if (!a.unlocked && a.condition(achievementState)) {
         changed = true;
-        const now = Date.now();
-        const unlockedMap = loadFromStorage<Record<string, number>>('snake_achievements_unlocked', {});
+        if (unlockedMap === null) {
+          unlockedMap = loadFromStorage<Record<string, number>>('snake_achievements_unlocked', {});
+        }
         unlockedMap[a.id] = now;
-        saveToStorage('snake_achievements_unlocked', unlockedMap);
         return { ...a, unlocked: true, unlockedAt: now };
       }
       return a;
     });
     if (changed) {
+      if (unlockedMap !== null) {
+        saveToStorage('snake_achievements_unlocked', unlockedMap);
+      }
       set({ achievements: updatedAchievements });
     }
   },

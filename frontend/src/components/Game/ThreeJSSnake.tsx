@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Direction, Snake } from '../../types/game';
@@ -10,15 +10,19 @@ interface ThreeJSSnakeProps {
   cellSize: number;
   showLight?: boolean;
   tickIntervalMs?: number;
+  paused?: boolean;
 }
 
 const yaw: Record<Direction, number> = { DOWN: 0, UP: Math.PI, RIGHT: Math.PI / 2, LEFT: -Math.PI / 2 };
+const blendBase = new THREE.Color('#dbe8f5');
+const scratchColor = new THREE.Color();
 
-export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
+export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = React.memo(({
   snake,
   cellSize,
   showLight = true,
   tickIntervalMs,
+  paused = false,
 }) => {
   const head = useRef<THREE.Group>(null);
   const shield = useRef<THREE.Mesh>(null);
@@ -35,11 +39,11 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
       : snake.slowed
         ? '#62daff'
         : snake.color || '#35ffe1';
-  const paint = !alive
-    ? '#343842'
-    : snake.id === 'single-player'
-      ? getLivery().paint
-      : new THREE.Color(snake.color).lerp(new THREE.Color('#dbe8f5'), 0.43).getStyle();
+  const paint = useMemo(() => {
+    if (!alive) return '#343842';
+    if (snake.id === 'single-player') return getLivery().paint;
+    return scratchColor.set(snake.color || '#35ffe1').lerp(blendBase, 0.43).getStyle();
+  }, [alive, snake.id, snake.color]);
   const duration = snake.slowed ? (tickIntervalMs ? tickIntervalMs * 2 : 250) : (tickIntervalMs ?? 150);
 
   useLayoutEffect(() => {
@@ -63,7 +67,7 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
 
   // Quadratic corner cuts keep armor linked even at right angles. The head
   // stays on its exact logical path and the tip never extends past the tail.
-  const sample = (d: number, out: THREE.Vector3, t: number) => {
+  const sample = useCallback((d: number, out: THREE.Vector3, t: number) => {
     const body = target.current;
     const old = previous.current;
     const last = body.length - 1;
@@ -84,10 +88,11 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
     const taper = Math.min(1, 0.23 + (last - d) / 2.3);
     out.set(x + 0.5, 0.097 + 0.32 * taper + 0.014 * Math.sin(t * 4 - d * 1.4), z + 0.5);
     if (d === 0) out.y = 0.46 + 0.014 * Math.sin(t * 4);
-  };
+  }, []);
 
   useFrame(({ clock }, delta) => {
     if (!head.current || !target.current.length) return;
+    if (paused) return;
     alpha.current = THREE.MathUtils.clamp((performance.now() - movedAt.current) / duration, 0, 1);
     sample(0, head.current.position, clock.elapsedTime);
     const diff = yaw[snake.direction] - heading.current;
@@ -100,10 +105,17 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
   if (!snake.body.length) return null;
   return (
     <group scale={cellSize}>
-      <ViperBody sample={sample} length={snake.body.length - 1} accent={accent} paint={paint} floor />
+      <ViperBody
+        sample={sample}
+        length={snake.body.length - 1}
+        accent={accent}
+        paint={paint}
+        floor
+        active={alive && !paused}
+      />
       <group ref={head}>
         <group scale={0.88}>
-          <ViperHead paint={paint} accent={accent} score={snake.score} />
+          <ViperHead paint={paint} accent={accent} score={snake.score} paused={!alive || paused} />
         </group>
         {showLight && alive && (
           <pointLight position={[0, 0.51, 0.34]} color={accent} intensity={1.6} distance={3.9} />
@@ -123,4 +135,4 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = ({
       </group>
     </group>
   );
-};
+});

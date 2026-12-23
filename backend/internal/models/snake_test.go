@@ -327,7 +327,17 @@ func TestSnake_ChangeDirection_PreventsDoubleTurnSuicide(t *testing.T) {
 	}
 	snake.ChangeDirection(Left)
 	if snake.Direction != Up {
-		t.Fatalf("expected double-turn LEFT into neck to be rejected, got %s", snake.Direction)
+		t.Fatalf("expected double-turn LEFT into neck to be rejected for current tick, got %s", snake.Direction)
+	}
+
+	// Next two moves should execute UP first, then the buffered LEFT cleanly.
+	snake.Move()
+	if snake.Body[0] != (Point{X: 10, Y: 9}) || snake.Direction != Left {
+		t.Fatalf("expected head at (10,9) with promoted LEFT, got %v dir=%s", snake.Body[0], snake.Direction)
+	}
+	snake.Move()
+	if snake.Body[0] != (Point{X: 9, Y: 9}) || snake.CheckSelfCollision() {
+		t.Fatalf("expected clean U-turn to (9,9) without self-collision, got %v", snake.Body)
 	}
 }
 

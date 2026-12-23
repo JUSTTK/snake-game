@@ -773,3 +773,69 @@ func TestUpdateGameState_SnapshotRetainsPreviousBody(t *testing.T) {
 		t.Fatal("movement modified a published room snapshot")
 	}
 }
+
+func TestGameService_ShieldWallAndEnemySimultaneousImpact(t *testing.T) {
+	gs := newTestGameService()
+	defer gs.Shutdown()
+	room := gs.CreateRoom("shield-wall-and-enemy")
+	room.GameState = models.Playing
+	room.SetObstacles(nil)
+
+	// Shielded snake faces the right wall while an unshielded enemy drives into its head.
+	shielded := models.NewSnakeWithBody("a", "A", []models.Point{{X: 19, Y: 5}, {X: 18, Y: 5}, {X: 17, Y: 5}}, models.Right)
+	shielded.Shielded = true
+	shielded.ShieldTimer = 10
+	attacker := models.NewSnakeWithBody("b", "B", []models.Point{{X: 19, Y: 4}, {X: 19, Y: 3}, {X: 19, Y: 2}}, models.Down)
+	bystander := models.NewSnakeWithBody("c", "C", []models.Point{{X: 5, Y: 10}, {X: 4, Y: 10}, {X: 3, Y: 10}}, models.Right)
+	room.Players = []*models.Snake{shielded, attacker, bystander}
+
+	gs.updateGameState(room.ID, nil)
+
+	if !shielded.Alive || shielded.Shielded {
+		t.Fatalf("expected single shield to cover both wall and enemy impact, got alive=%v shielded=%v", shielded.Alive, shielded.Shielded)
+	}
+	if attacker.Alive {
+		t.Error("expected unshielded attacker to die on impact")
+	}
+}
+
+func TestGameService_ShieldedBodyCollisionDoesNotClipThrough(t *testing.T) {
+	gs := newTestGameService()
+	defer gs.Shutdown()
+	room := gs.CreateRoom("shield-no-clip")
+	room.GameState = models.Playing
+	room.SetObstacles(nil)
+
+	// Shielded snake steps right toward wallSnake's neck at (6,5) which stays occupied.
+	shielded := models.NewSnakeWithBody("a", "A", []models.Point{{X: 5, Y: 5}, {X: 4, Y: 5}, {X: 3, Y: 5}}, models.Right)
+	shielded.Shielded = true
+	shielded.ShieldTimer = 10
+	wallSnake := models.NewSnakeWithBody("b", "B", []models.Point{{X: 6, Y: 4}, {X: 6, Y: 5}, {X: 6, Y: 6}, {X: 6, Y: 7}}, models.Up)
+	room.Players = []*models.Snake{shielded, wallSnake}
+
+	gs.updateGameState(room.ID, nil)
+
+	if !shielded.Alive || shielded.Shielded {
+		t.Fatalf("expected shielded snake to survive with shield consumed, got alive=%v shielded=%v", shielded.Alive, shielded.Shielded)
+	}
+	if shielded.Body[0] != (models.Point{X: 5, Y: 5}) {
+		t.Errorf("expected shielded snake to stop at (5,5) without clipping into opponent body, got %v", shielded.Body[0])
+	}
+}
+
+func TestGameService_GenerateFoodIgnoresDeadSnakes(t *testing.T) {
+	gs := newTestGameService()
+	defer gs.Shutdown()
+	room := models.NewRoom("dead-food", 2, 1)
+	room.SetObstacles(nil)
+	alive := models.NewSnakeWithBody("a", "A", []models.Point{{X: 0, Y: 0}}, models.Right)
+	dead := models.NewSnakeWithBody("b", "B", []models.Point{{X: 1, Y: 0}}, models.Left)
+	dead.Alive = false
+	room.Players = []*models.Snake{alive, dead}
+
+	gs.generateFood(room)
+
+	if len(room.Foods) != 1 || room.Foods[0].Pos != (models.Point{X: 1, Y: 0}) {
+		t.Fatalf("expected food to spawn on dead snake tile (1,0), got %+v", room.Foods)
+	}
+}

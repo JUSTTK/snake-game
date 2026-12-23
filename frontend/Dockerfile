@@ -1,5 +1,5 @@
 # 构建阶段
-FROM node:20-alpine AS builder
+FROM node:20.18-alpine AS builder
 
 WORKDIR /app
 
@@ -13,8 +13,8 @@ COPY . .
 # 构建应用
 RUN npm run build
 
-# 运行阶段
-FROM nginx:alpine
+# 运行阶段（锁定主次版本）
+FROM nginx:1.27-alpine
 
 # 复制构建文件
 COPY --from=builder /app/dist /usr/share/nginx/html

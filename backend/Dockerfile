@@ -1,5 +1,5 @@
 # 构建阶段
-FROM golang:1.21-alpine AS builder
+FROM golang:1.23-alpine AS builder
 
 WORKDIR /app
 ENV GOPROXY=https://goproxy.cn,direct
@@ -14,19 +14,19 @@ COPY . .
 # 构建应用
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o server ./cmd/server
 
-# 运行阶段
-FROM alpine:latest
+# 运行阶段（锁定小版本并以非 root 用户运行）
+FROM alpine:3.20
 
-# 安装ca证书
-RUN apk --no-cache add ca-certificates
+RUN apk --no-cache add ca-certificates && \
+    addgroup -S appgroup && adduser -S appuser -G appgroup
 
-WORKDIR /root/
+WORKDIR /app
 
-# 从构建阶段复制二进制文件
-COPY --from=builder /app/server .
+COPY --from=builder /app/server /app/server
+RUN chown appuser:appgroup /app/server
 
-# 暴露端口
+USER appuser
+
 EXPOSE 8081
 
-# 运行应用
 CMD ["./server"]

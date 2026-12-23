@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"encoding/json"
-	"log"
+	"errors"
+	"log/slog"
 	"net/http"
 	"snake-game/internal/config"
 	"snake-game/internal/models"
 	"snake-game/internal/services"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -36,23 +38,29 @@ type gameStatePayload struct {
 }
 
 const (
-	maxMovesPerSecond   = 10
-	stateChangeCooldown = 1 * time.Second
-	sendBufferSize      = 32
-	writeWait           = 10 * time.Second
-	pongWait            = 60 * time.Second
-	pingPeriod          = 30 * time.Second
-	maxMessageSize      = 4096 // inbound frames larger than this are rejected (DoS guard)
+	maxMovesPerSecond    = 10
+	maxMessagesPerSecond = 25
+	maxInvalidMessages   = 5
+	stateChangeCooldown  = 1 * time.Second
+	sendBufferSize       = 32
+	writeWait            = 10 * time.Second
+	pongWait             = 60 * time.Second
+	pingPeriod           = 30 * time.Second
+	maxMessageSize       = 4096 // inbound frames larger than this are rejected (DoS guard)
 	// Client-supplied identifiers are echoed in every GAME_STATE broadcast, so
 	// they are capped rather than trusted.
 	maxIDLen           = 64
 	maxPlayerNameRunes = 32
+	maxSessionTokenLen = 128
 )
 
 type clientConn struct {
 	conn             *websocket.Conn
 	moveCount        int
 	moveWindowStart  time.Time
+	msgCount         int
+	msgWindowStart   time.Time
+	invalidCount     int
 	lastStateChange  time.Time
 	cooldownNotified bool
 
@@ -63,6 +71,20 @@ type clientConn struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	roomID    string
+	clientIP  string
+}
+
+func (c *clientConn) checkMessageRate() bool {
+	now := time.Now()
+	if now.Sub(c.msgWindowStart) >= time.Second {
+		c.msgCount = 0
+		c.msgWindowStart = now
+	}
+	if c.msgCount >= maxMessagesPerSecond {
+		return false
+	}
+	c.msgCount++
+	return true
 }
 
 func (c *clientConn) checkMoveRate() bool {
@@ -92,10 +114,10 @@ func (c *clientConn) checkStateChangeCooldown() bool {
 	return true
 }
 
-func isOriginAllowed(r *http.Request, allowedOrigins []string) bool {
+func isOriginAllowed(r *http.Request, allowedOrigins []string, allowEmptyOrigin bool) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		return true
+		return allowEmptyOrigin
 	}
 	for _, allowed := range allowedOrigins {
 		if origin == allowed {
@@ -113,25 +135,42 @@ func (c *clientConn) enqueue(data []byte) {
 	select {
 	case c.send <- data:
 	default:
-		log.Printf("client send buffer full, dropping message in room %s", c.roomID)
+		slog.Warn("client send buffer full, dropping message", "room_id", c.roomID)
 	}
 }
 
 type HTTPWebSocketHandler struct {
 	gameService     *services.GameService
 	roomConnections map[string][]*clientConn
+	ipConnections   map[string]int
+	totalConns      int
+	maxConns        int
+	maxConnsPerIP   int
 	mu              sync.RWMutex
 	upgrader        websocket.Upgrader
 }
 
 func NewHTTPWebSocketHandler(gameService *services.GameService, cfg *config.Config) *HTTPWebSocketHandler {
 	allowedOrigins := cfg.AllowedOrigins
+	allowEmptyOrigin := cfg.AllowEmptyOrigin
+	maxConns := cfg.MaxConnections
+	if maxConns <= 0 {
+		maxConns = 1000
+	}
+	maxConnsPerIP := cfg.MaxConnsPerIP
+	if maxConnsPerIP <= 0 {
+		maxConnsPerIP = 20
+	}
+
 	handler := &HTTPWebSocketHandler{
 		gameService:     gameService,
 		roomConnections: make(map[string][]*clientConn),
+		ipConnections:   make(map[string]int),
+		maxConns:        maxConns,
+		maxConnsPerIP:   maxConnsPerIP,
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
-				return isOriginAllowed(r, allowedOrigins)
+				return isOriginAllowed(r, allowedOrigins, allowEmptyOrigin)
 			},
 		},
 	}
@@ -143,10 +182,48 @@ func NewHTTPWebSocketHandler(gameService *services.GameService, cfg *config.Conf
 	return handler
 }
 
+func (h *HTTPWebSocketHandler) reserveConnectionSlot(ip string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.totalConns >= h.maxConns || h.ipConnections[ip] >= h.maxConnsPerIP {
+		return false
+	}
+	h.totalConns++
+	h.ipConnections[ip]++
+	return true
+}
+
+func (h *HTTPWebSocketHandler) releaseConnectionSlot(ip string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.totalConns > 0 {
+		h.totalConns--
+	}
+	if h.ipConnections[ip] > 1 {
+		h.ipConnections[ip]--
+	} else {
+		delete(h.ipConnections, ip)
+	}
+}
+
+func joinErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, services.ErrPlayerIDInUse):
+		return "Player ID is already in use"
+	case errors.Is(err, services.ErrGameInProgress):
+		return "Game already in progress"
+	case errors.Is(err, services.ErrRoomLimitReached):
+		return "Server room limit reached"
+	default:
+		return "Failed to join room"
+	}
+}
+
 func (h *HTTPWebSocketHandler) HandleWebSocket(c *gin.Context) {
-	roomID := c.Query("room_id")
-	playerID := c.Query("player_id")
-	playerName := c.Query("player_name")
+	roomID := strings.TrimSpace(c.Query("room_id"))
+	playerID := strings.TrimSpace(c.Query("player_id"))
+	playerName := strings.TrimSpace(c.Query("player_name"))
+	sessionToken := strings.TrimSpace(c.Query("session_token"))
 
 	if roomID == "" || playerID == "" || playerName == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "room_id, player_id, and player_name are required"})
@@ -157,43 +234,58 @@ func (h *HTTPWebSocketHandler) HandleWebSocket(c *gin.Context) {
 	// frontend puts on its inputs, so the UI and the server agree on the limit.
 	if utf8.RuneCountInString(roomID) > maxIDLen ||
 		utf8.RuneCountInString(playerID) > maxIDLen ||
-		utf8.RuneCountInString(playerName) > maxPlayerNameRunes {
+		utf8.RuneCountInString(playerName) > maxPlayerNameRunes ||
+		len(sessionToken) > maxSessionTokenLen {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "room_id and player_id must be at most 64 characters, player_name at most 32"})
+		return
+	}
+
+	if containsControlChars(roomID) || containsControlChars(playerID) || containsControlChars(playerName) || containsControlChars(sessionToken) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "parameters must not contain control characters"})
+		return
+	}
+
+	clientIP := c.ClientIP()
+	if !h.reserveConnectionSlot(clientIP) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many concurrent connections"})
 		return
 	}
 
 	ws, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		log.Printf("WebSocket upgrade error: %v", err)
+		h.releaseConnectionSlot(clientIP)
+		slog.Warn("WebSocket upgrade error", "err", err)
 		return
 	}
 
-	// Join the room BEFORE registering the connection so that a failed join
-	// (full room / recreate failure) never leaves a stale entry in
-	// roomConnections (T0-A).
-	snake, success := h.gameService.AddPlayerToRoom(roomID, playerID, playerName)
-	if !success {
-		if _, exists := h.gameService.GetRoom(roomID); !exists {
-			h.gameService.CreateRoomWithID(roomID, roomID)
-			snake, success = h.gameService.AddPlayerToRoom(roomID, playerID, playerName)
-		}
-		if !success {
-			writeDirect(ws, WebSocketMessage{Type: "ERROR", Data: "Failed to join room"})
-			ws.Close()
-			return
-		}
+	// Join or create the room atomically BEFORE registering the connection so
+	// a failed join never leaves a stale entry in roomConnections (T0-A).
+	snake, err := h.gameService.JoinOrCreateRoom(roomID, playerID, playerName, sessionToken)
+	if err != nil {
+		writeDirect(ws, WebSocketMessage{Type: "ERROR", Data: joinErrorMessage(err)})
+		_ = ws.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "join rejected"),
+			time.Now().Add(time.Second),
+		)
+		ws.Close()
+		h.releaseConnectionSlot(clientIP)
+		return
 	}
 
+	now := time.Now()
 	client := &clientConn{
 		conn:            ws,
 		send:            make(chan []byte, sendBufferSize),
 		done:            make(chan struct{}),
 		roomID:          roomID,
-		moveWindowStart: time.Now(),
+		clientIP:        clientIP,
+		moveWindowStart: now,
+		msgWindowStart:  now,
 	}
 	h.addClient(roomID, client)
 	// closeClient is deferred so EVERY return path (LEAVE, read error, panic)
-	// unregisters the connection — no leak (T0-A).
+	// unregisters the connection and releases the IP slot — no leak (T0-A).
 	defer h.closeClient(roomID, client)
 	// Remove this connection's own snake by ID, never by player_id: an abandoned
 	// socket that reconnects has already replaced the snake its player_id
@@ -210,8 +302,8 @@ func (h *HTTPWebSocketHandler) HandleWebSocket(c *gin.Context) {
 
 // writePump is the single writer for a client connection. It drains the send
 // channel, emits periodic pings, and applies a write deadline so a stuck peer
-// cannot block it forever (T0-C). Exits when done is closed, the send channel
-// is drained after close, or a write fails.
+// cannot block it forever (T0-C). On graceful shutdown (done closed) it sends
+// a normal WebSocket Close frame so clients do not trigger reconnect storms.
 func (h *HTTPWebSocketHandler) writePump(client *clientConn) {
 	ticker := time.NewTicker(pingPeriod)
 	defer func() {
@@ -221,18 +313,19 @@ func (h *HTTPWebSocketHandler) writePump(client *clientConn) {
 	for {
 		select {
 		case <-client.done:
+			_ = client.conn.SetWriteDeadline(time.Now().Add(time.Second))
+			_ = client.conn.WriteMessage(
+				websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, "connection closed"),
+			)
 			return
-		case message, ok := <-client.send:
-			client.conn.SetWriteDeadline(time.Now().Add(writeWait))
-			if !ok {
-				client.conn.WriteMessage(websocket.CloseMessage, []byte{})
-				return
-			}
+		case message := <-client.send:
+			_ = client.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := client.conn.WriteMessage(websocket.TextMessage, message); err != nil {
 				return
 			}
 		case <-ticker.C:
-			client.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			_ = client.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := client.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
@@ -242,26 +335,40 @@ func (h *HTTPWebSocketHandler) writePump(client *clientConn) {
 
 // readPump reads inbound messages and applies a read deadline refreshed by
 // pong frames, so a silently-disconnected client is detected within pongWait
-// instead of blocking forever (T0-C). Rate limiting (T0-A's sibling fix) is
-// applied here.
+// instead of blocking forever (T0-C). Rate limiting is applied to all messages.
 func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, snakeID string) {
 	client.conn.SetReadLimit(maxMessageSize)
-	client.conn.SetReadDeadline(time.Now().Add(pongWait))
+	_ = client.conn.SetReadDeadline(time.Now().Add(pongWait))
 	client.conn.SetPongHandler(func(string) error {
-		client.conn.SetReadDeadline(time.Now().Add(pongWait))
+		_ = client.conn.SetReadDeadline(time.Now().Add(pongWait))
 		return nil
 	})
 
 	for {
 		_, data, err := client.conn.ReadMessage()
 		if err != nil {
-			log.Printf("WebSocket receive error: %v", err)
+			if websocket.IsUnexpectedCloseError(
+				err,
+				websocket.CloseNormalClosure,
+				websocket.CloseGoingAway,
+				websocket.CloseNoStatusReceived,
+			) {
+				slog.Warn("WebSocket receive error", "room_id", roomID, "err", err)
+			}
 			return
+		}
+
+		if !client.checkMessageRate() {
+			continue
 		}
 
 		var msg WebSocketMessage
 		if err := json.Unmarshal(data, &msg); err != nil {
-			log.Printf("JSON unmarshal error: %v", err)
+			client.invalidCount++
+			if client.invalidCount >= maxInvalidMessages {
+				slog.Warn("disconnecting client after repeated invalid JSON", "room_id", roomID)
+				return
+			}
 			continue
 		}
 
@@ -282,42 +389,46 @@ func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, snakeID stri
 			}
 			// Deliberately no immediate broadcast: MOVE only changes the heading,
 			// and the game loop broadcasts the resulting state every tick (<=150ms).
-			// Echoing each MOVE would add up to 10 full-room broadcasts per second
-			// per key-mashing client on top of the tick broadcast.
 			h.gameService.MoveSnake(roomID, snakeID, direction)
 		case "START_GAME":
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
-			if h.gameService.StartGame(roomID) {
+			if h.gameService.StartGameBy(roomID, snakeID) {
 				h.sendGameStateToRoom(roomID)
-			} else if room, ok := h.gameService.GetRoomSnapshot(roomID); ok && len(room.Players) < 2 {
+			} else if room, ok := h.gameService.GetRoomSnapshot(roomID); ok &&
+				room.GetSnakeByID(snakeID) != nil && len(room.Players) < 2 {
 				sendMessage(client, WebSocketMessage{Type: "ERROR", Data: "At least two players are required"})
 			}
 		case "RESTART_GAME":
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
-			if h.gameService.RestartGame(roomID) {
+			if h.gameService.RestartGameBy(roomID, snakeID) {
 				h.sendGameStateToRoom(roomID)
 			}
 		case "PAUSE":
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
-			if h.gameService.PauseGame(roomID) {
+			if h.gameService.PauseGameBy(roomID, snakeID) {
 				h.sendGameStateToRoom(roomID)
 			}
 		case "RESUME":
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
-			if h.gameService.ResumeGame(roomID) {
+			if h.gameService.ResumeGameBy(roomID, snakeID) {
 				h.sendGameStateToRoom(roomID)
 			}
 		case "LEAVE":
-			// defer handles RemoveSnakeFromRoom + state broadcast.
+			// defer handles RemoveSnakeFromRoom + state broadcast + normal close.
 			return
+		default:
+			client.invalidCount++
+			if client.invalidCount >= maxInvalidMessages {
+				return
+			}
 		}
 	}
 }
@@ -333,7 +444,10 @@ func (h *HTTPWebSocketHandler) removeClient(roomID string, client *clientConn) {
 	conns := h.roomConnections[roomID]
 	for i, cc := range conns {
 		if cc == client {
-			h.roomConnections[roomID] = append(conns[:i], conns[i+1:]...)
+			copy(conns[i:], conns[i+1:])
+			conns[len(conns)-1] = nil
+			conns = conns[:len(conns)-1]
+			h.roomConnections[roomID] = conns
 			break
 		}
 	}
@@ -346,8 +460,19 @@ func (h *HTTPWebSocketHandler) removeClient(roomID string, client *clientConn) {
 // closeClient is idempotent (sync.Once) and unregisters+closes the connection.
 func (h *HTTPWebSocketHandler) closeClient(roomID string, client *clientConn) {
 	client.closeOnce.Do(func() {
-		close(client.done)
 		h.removeClient(roomID, client)
+		if client.clientIP != "" {
+			h.releaseConnectionSlot(client.clientIP)
+		}
+		close(client.done)
+		// Send normal close control frame synchronously (WriteControl is safe
+		// concurrently with writePump) so clients receive code 1000 and avoid
+		// reconnect storms on graceful leave/shutdown.
+		_ = client.conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, "closed"),
+			time.Now().Add(time.Second),
+		)
 		client.conn.Close()
 	})
 }
@@ -402,7 +527,7 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 
 	data, err := json.Marshal(msg)
 	if err != nil {
-		log.Printf("JSON marshal error: %v", err)
+		slog.Error("JSON marshal error", "err", err)
 		return
 	}
 
@@ -421,7 +546,7 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 func sendMessage(client *clientConn, msg WebSocketMessage) {
 	data, err := json.Marshal(msg)
 	if err != nil {
-		log.Printf("JSON marshal error: %v", err)
+		slog.Error("JSON marshal error", "err", err)
 		return
 	}
 	client.enqueue(data)
@@ -434,8 +559,8 @@ func writeDirect(ws *websocket.Conn, msg WebSocketMessage) {
 	if err != nil {
 		return
 	}
-	ws.SetWriteDeadline(time.Now().Add(writeWait))
+	_ = ws.SetWriteDeadline(time.Now().Add(writeWait))
 	if err := ws.WriteMessage(websocket.TextMessage, data); err != nil {
-		log.Printf("WebSocket direct write error: %v", err)
+		slog.Warn("WebSocket direct write error", "err", err)
 	}
 }

@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type { Point } from '../../types/game';
 import type { BarrierAlert } from '../../utils/barriers';
@@ -101,7 +101,12 @@ interface BarrierProps {
   low: boolean;
 }
 
-export function ArenaBarriers({ obstacles, alert, cellSize, low }: BarrierProps) {
+export const ArenaBarriers = React.memo(function ArenaBarriers({
+  obstacles,
+  alert,
+  cellSize,
+  low,
+}: BarrierProps) {
   const hull = useRef<THREE.InstancedMesh>(null);
   const glow = useRef<THREE.InstancedMesh>(null);
   const geometry = useMemo(buildBarrierGeometry, []);
@@ -155,4 +160,4 @@ export function ArenaBarriers({ obstacles, alert, cellSize, low }: BarrierProps)
       )}
     </group>
   );
-}
+});

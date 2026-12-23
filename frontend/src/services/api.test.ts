@@ -143,4 +143,29 @@ describe('GameAPI WebSocket lifecycle', () => {
     expect(FakeWS.instances).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('sends a session_token and preserves it across auto-reconnect retries', async () => {
+    const ws = await join();
+    const initialToken = new URL(ws.url).searchParams.get('session_token');
+    expect(initialToken).toBeTruthy();
+
+    ws.onclose?.({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(FakeWS.instances).toHaveLength(2);
+    expect(new URL(FakeWS.instances[1].url).searchParams.get('session_token')).toBe(initialToken);
+  });
+
+  it('maps hijack and mid-game join rejections to clear errors without retrying', async () => {
+    const p1 = api.connect('room', 'p1', '玩家');
+    FakeWS.instances[0].onmessage?.({
+      data: JSON.stringify({ type: 'ERROR', data: 'Player ID is already in use' }),
+    });
+    await expect(p1).rejects.toThrow('已在房间中使用');
+
+    const p2 = api.connect('room', 'p2', '玩家2');
+    FakeWS.instances[1].onmessage?.({
+      data: JSON.stringify({ type: 'ERROR', data: 'Game already in progress' }),
+    });
+    await expect(p2).rejects.toThrow('正在进行中');
+  });
 });

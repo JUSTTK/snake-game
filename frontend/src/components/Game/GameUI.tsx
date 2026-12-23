@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useKeyPress } from '../../hooks/useKeyPress';
 import { soundManager } from '../../services/soundManager';
@@ -10,6 +10,10 @@ import { MultiViewBoard } from './MultiViewBoard';
 import { TacticalRadar } from './TacticalRadar';
 
 const labels = { WAITING: '等待开始', PLAYING: '进行中', PAUSED: '已暂停', FINISHED: '已结束' };
+
+// Shared across mounts so rapid route re-entry or React StrictMode remounts
+// cancel a pending disconnect scheduled by the previously unmounted instance.
+let pendingDisconnectTimer: number | undefined;
 
 export function GameUI() {
   const navigate = useNavigate();
@@ -28,14 +32,18 @@ export function GameUI() {
   } = useGameStore();
   const [view, setView] = useState<ViewMode>('isometric');
   const [zoom, setZoom] = useState<CameraMode>('comfort');
-  const timer = useRef<number>();
   useKeyPress();
 
   useEffect(() => {
-    // React StrictMode does a synchronous setup/cleanup/setup cycle on mount.
-    window.clearTimeout(timer.current);
+    if (pendingDisconnectTimer !== undefined) {
+      window.clearTimeout(pendingDisconnectTimer);
+      pendingDisconnectTimer = undefined;
+    }
     return () => {
-      timer.current = window.setTimeout(() => useGameStore.getState().disconnect(), 0);
+      pendingDisconnectTimer = window.setTimeout(() => {
+        pendingDisconnectTimer = undefined;
+        useGameStore.getState().disconnect();
+      }, 0);
     };
   }, []);
   useEffect(() => {

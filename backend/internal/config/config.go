@@ -11,9 +11,14 @@ type Config struct {
 	ServerPort         string
 	GameUpdateInterval int
 	MaxPlayersPerRoom  int
+	MaxRooms           int
+	MaxConnections     int
+	MaxConnsPerIP      int
 	MapWidth           int
 	MapHeight          int
 	AllowedOrigins     []string
+	AllowEmptyOrigin   bool
+	TrustedProxies     []string
 }
 
 func Load() *Config {
@@ -21,13 +26,19 @@ func Load() *Config {
 		ServerPort:         getEnv("SERVER_PORT", "8081"),
 		GameUpdateInterval: getEnvAsPositiveInt("GAME_UPDATE_INTERVAL", 150),
 		MaxPlayersPerRoom:  getEnvAsPositiveInt("MAX_PLAYERS_PER_ROOM", 4),
+		MaxRooms:           getEnvAsPositiveInt("MAX_ROOMS", 500),
+		MaxConnections:     getEnvAsPositiveInt("MAX_CONNECTIONS", 1000),
+		MaxConnsPerIP:      getEnvAsPositiveInt("MAX_CONNS_PER_IP", 20),
 		MapWidth:           getEnvAsPositiveInt("MAP_WIDTH", 20),
 		MapHeight:          getEnvAsPositiveInt("MAP_HEIGHT", 15),
-		AllowedOrigins:     getEnvAsSlice("ALLOWED_ORIGINS", []string{
+		AllowedOrigins: getEnvAsSlice("ALLOWED_ORIGINS", []string{
+			"http://localhost",
+			"http://localhost:80",
 			"http://localhost:5173",
 			"http://localhost:8081",
-			"http://localhost:80",
 		}),
+		AllowEmptyOrigin: getEnvAsBool("ALLOW_EMPTY_ORIGIN", true),
+		TrustedProxies:   getEnvAsOptionalSlice("TRUSTED_PROXIES"),
 	}
 }
 
@@ -52,6 +63,34 @@ func getEnvAsSlice(key string, defaultValue []string) []string {
 		}
 	}
 	return defaultValue
+}
+
+func getEnvAsOptionalSlice(key string) []string {
+	value := os.Getenv(key)
+	if value == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	result := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
+func getEnvAsBool(key string, defaultValue bool) bool {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return defaultValue
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Printf("Invalid %s=%q, using default %v", key, value, defaultValue)
+		return defaultValue
+	}
+	return parsed
 }
 
 // getEnvAsPositiveInt only accepts values greater than zero. Zero and negative

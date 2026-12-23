@@ -1,17 +1,46 @@
 package services
 
 import (
-	"log"
+	"errors"
+	"log/slog"
 	"math/rand"
 	"slices"
 	"snake-game/internal/config"
 	"snake-game/internal/models"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
+var (
+	ErrRoomNotFound     = errors.New("Room not found")
+	ErrRoomFull         = errors.New("Failed to join room")
+	ErrRoomLimitReached = errors.New("Server room limit reached")
+	ErrGameInProgress   = errors.New("Game already in progress")
+	ErrPlayerIDInUse    = errors.New("Player ID is already in use")
+)
+
+// RoomSummary is the sanitized projection returned by GET /api/rooms so public
+// room listings never leak internal snake IDs or player IDs.
+type RoomSummary struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	GameState   models.GameState `json:"game_state"`
+	PlayerCount int              `json:"player_count"`
+	Obstacles   []models.Point   `json:"obstacles"`
+	MapSize     models.Point     `json:"map_size"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+}
+
+// Lock hierarchy: a per-room lock (roomLocks[id]) may acquire roomMutex, but
+// roomMutex must NEVER be held while acquiring a per-room lock. This keeps all
+// cross-room ticks, moves and snapshots lock-free with respect to each other
+// while remaining mathematically deadlock-free.
 type GameService struct {
 	rooms               map[string]*models.Room
+	roomLocks           map[string]*sync.RWMutex
 	roomMutex           sync.RWMutex
 	config              *GameConfig
 	stateUpdateCallback func(roomID string)
@@ -26,19 +55,26 @@ type GameService struct {
 type GameConfig struct {
 	UpdateInterval int
 	MaxPlayers     int
+	MaxRooms       int
 	MapWidth       int
 	MapHeight      int
 }
 
 func NewGameService(cfg *config.Config) *GameService {
+	maxRooms := cfg.MaxRooms
+	if maxRooms <= 0 {
+		maxRooms = 500
+	}
 	gs := &GameService{
 		rooms:              make(map[string]*models.Room),
+		roomLocks:          make(map[string]*sync.RWMutex),
 		gameLoopCancellers: make(map[string]chan struct{}),
 		tickCounts:         make(map[string]int),
 		janitorStop:        make(chan struct{}),
 		config: &GameConfig{
 			UpdateInterval: cfg.GameUpdateInterval,
 			MaxPlayers:     cfg.MaxPlayersPerRoom,
+			MaxRooms:       maxRooms,
 			MapWidth:       cfg.MapWidth,
 			MapHeight:      cfg.MapHeight,
 		},
@@ -57,7 +93,25 @@ func (gs *GameService) GetUpdateInterval() int {
 	return gs.config.UpdateInterval
 }
 
-// Room state and its loop registration always change under roomMutex.
+func (gs *GameService) getRoomAndLock(roomID string) (*models.Room, *sync.RWMutex, bool) {
+	gs.roomMutex.RLock()
+	room, exists := gs.rooms[roomID]
+	rmu := gs.roomLocks[roomID]
+	gs.roomMutex.RUnlock()
+	if !exists || rmu == nil {
+		return nil, nil, false
+	}
+	return room, rmu, true
+}
+
+func (gs *GameService) isActiveRoom(roomID string, room *models.Room) bool {
+	gs.roomMutex.RLock()
+	current := gs.rooms[roomID]
+	gs.roomMutex.RUnlock()
+	return current == room
+}
+
+// Room loop registration always changes under roomMutex.
 func (gs *GameService) stopGameLoopLocked(roomID string) {
 	if cancel, exists := gs.gameLoopCancellers[roomID]; exists {
 		close(cancel)
@@ -66,10 +120,16 @@ func (gs *GameService) stopGameLoopLocked(roomID string) {
 }
 
 func (gs *GameService) CreateRoom(name string) *models.Room {
-	room := models.NewRoom(name, gs.config.MapWidth, gs.config.MapHeight)
 	gs.roomMutex.Lock()
+	defer gs.roomMutex.Unlock()
+
+	if len(gs.rooms) >= gs.config.MaxRooms {
+		return nil
+	}
+
+	room := models.NewRoom(name, gs.config.MapWidth, gs.config.MapHeight)
 	gs.rooms[room.ID] = room
-	gs.roomMutex.Unlock()
+	gs.roomLocks[room.ID] = &sync.RWMutex{}
 	return room
 }
 
@@ -80,9 +140,13 @@ func (gs *GameService) CreateRoomWithID(roomID, name string) *models.Room {
 	if room, exists := gs.rooms[roomID]; exists {
 		return room
 	}
+	if len(gs.rooms) >= gs.config.MaxRooms {
+		return nil
+	}
 
 	room := models.NewRoomWithID(roomID, name, gs.config.MapWidth, gs.config.MapHeight)
 	gs.rooms[roomID] = room
+	gs.roomLocks[roomID] = &sync.RWMutex{}
 	return room
 }
 
@@ -95,16 +159,17 @@ func (gs *GameService) GetRoom(roomID string) (*models.Room, bool) {
 }
 
 // GetRoomSnapshot returns a deep-copied room that is safe to read/serialize
-// without holding the service lock. Call this instead of GetRoom whenever the
-// caller will access room fields outside the lock — e.g. when
-// JSON-marshaling for broadcasts or REST responses — to avoid slice-tearing
-// races with the game loop.
+// without holding any lock. Call this instead of GetRoom whenever the caller
+// accesses room fields outside the lock.
 func (gs *GameService) GetRoomSnapshot(roomID string) (*models.Room, bool) {
-	gs.roomMutex.RLock()
-	defer gs.roomMutex.RUnlock()
-
-	room, exists := gs.rooms[roomID]
+	room, rmu, exists := gs.getRoomAndLock(roomID)
 	if !exists {
+		return nil, false
+	}
+
+	rmu.RLock()
+	defer rmu.RUnlock()
+	if !gs.isActiveRoom(roomID, room) {
 		return nil, false
 	}
 	return cloneRoom(room), true
@@ -112,14 +177,62 @@ func (gs *GameService) GetRoomSnapshot(roomID string) (*models.Room, bool) {
 
 // GetRoomsSnapshot returns deep-copied snapshots of all rooms (safe to serialize).
 func (gs *GameService) GetRoomsSnapshot() []*models.Room {
+	type entry struct {
+		room *models.Room
+		rmu  *sync.RWMutex
+	}
 	gs.roomMutex.RLock()
-	defer gs.roomMutex.RUnlock()
+	entries := make([]entry, 0, len(gs.rooms))
+	for id, room := range gs.rooms {
+		entries = append(entries, entry{room: room, rmu: gs.roomLocks[id]})
+	}
+	gs.roomMutex.RUnlock()
 
-	rooms := make([]*models.Room, 0, len(gs.rooms))
-	for _, room := range gs.rooms {
-		rooms = append(rooms, cloneRoom(room))
+	rooms := make([]*models.Room, 0, len(entries))
+	for _, e := range entries {
+		e.rmu.RLock()
+		if gs.isActiveRoom(e.room.ID, e.room) {
+			rooms = append(rooms, cloneRoom(e.room))
+		}
+		e.rmu.RUnlock()
 	}
 	return rooms
+}
+
+// GetRoomSummaries returns sanitized summaries of all rooms without exposing
+// player identifiers or internal snake IDs.
+func (gs *GameService) GetRoomSummaries() []RoomSummary {
+	type entry struct {
+		room *models.Room
+		rmu  *sync.RWMutex
+	}
+	gs.roomMutex.RLock()
+	entries := make([]entry, 0, len(gs.rooms))
+	for id, room := range gs.rooms {
+		entries = append(entries, entry{room: room, rmu: gs.roomLocks[id]})
+	}
+	gs.roomMutex.RUnlock()
+
+	summaries := make([]RoomSummary, 0, len(entries))
+	for _, e := range entries {
+		e.rmu.RLock()
+		if gs.isActiveRoom(e.room.ID, e.room) {
+			obs := make([]models.Point, len(e.room.Obstacles))
+			copy(obs, e.room.Obstacles)
+			summaries = append(summaries, RoomSummary{
+				ID:          e.room.ID,
+				Name:        e.room.Name,
+				GameState:   e.room.GameState,
+				PlayerCount: len(e.room.Players),
+				Obstacles:   obs,
+				MapSize:     e.room.MapSize,
+				CreatedAt:   e.room.CreatedAt,
+				UpdatedAt:   e.room.UpdatedAt,
+			})
+		}
+		e.rmu.RUnlock()
+	}
+	return summaries
 }
 
 func cloneRoom(room *models.Room) *models.Room {
@@ -160,20 +273,88 @@ func cloneRoom(room *models.Room) *models.Room {
 
 var playerColors = []string{"#4ade80", "#38bdf8", "#f472b6", "#facc15"}
 
-func (gs *GameService) AddPlayerToRoom(roomID, playerID, playerName string) (*models.Snake, bool) {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+// JoinOrCreateRoom atomically ensures the room exists (respecting MaxRooms)
+// and admits the player while enforcing session-token ownership and preventing
+// mid-game spawns or dead-snake resurrections.
+func (gs *GameService) JoinOrCreateRoom(roomID, playerID, playerName, sessionToken string) (*models.Snake, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		gs.roomMutex.Lock()
+		room, exists := gs.rooms[roomID]
+		rmu := gs.roomLocks[roomID]
+		if !exists {
+			if len(gs.rooms) >= gs.config.MaxRooms {
+				gs.roomMutex.Unlock()
+				return nil, ErrRoomLimitReached
+			}
+			room = models.NewRoomWithID(roomID, roomID, gs.config.MapWidth, gs.config.MapHeight)
+			rmu = &sync.RWMutex{}
+			gs.rooms[roomID] = room
+			gs.roomLocks[roomID] = rmu
+		}
+		gs.roomMutex.Unlock()
 
-	room, exists := gs.rooms[roomID]
+		rmu.Lock()
+		if !gs.isActiveRoom(roomID, room) {
+			rmu.Unlock()
+			continue
+		}
+		snake, err := gs.admitPlayerLocked(room, playerID, playerName, sessionToken, true)
+		rmu.Unlock()
+		return snake, err
+	}
+	return nil, ErrRoomNotFound
+}
+
+// AddPlayerToRoom admits a player into an existing room. Internal/unit callers
+// without session tokens can still add/replace untokenized snakes in WAITING.
+func (gs *GameService) AddPlayerToRoom(roomID, playerID, playerName string) (*models.Snake, bool) {
+	room, rmu, exists := gs.getRoomAndLock(roomID)
 	if !exists {
 		return nil, false
 	}
 
-	// A player_id must map to at most one snake. Without this, a reconnect (or a
-	// second connection with the same id) occupies two of the room's slots and
-	// later removal by player_id becomes ambiguous. Dropping the stale snake
-	// first also frees its color index for reuse.
-	room.RemovePlayer(playerID)
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) {
+		return nil, false
+	}
+
+	snake, err := gs.admitPlayerLocked(room, playerID, playerName, "", false)
+	if err != nil {
+		return nil, false
+	}
+	return snake, true
+}
+
+func (gs *GameService) admitPlayerLocked(
+	room *models.Room,
+	playerID, playerName, sessionToken string,
+	bindToken bool,
+) (*models.Snake, error) {
+	existing := room.GetSnake(playerID)
+
+	if existing != nil {
+		if existing.HasSessionToken() && !existing.VerifySessionToken(sessionToken) {
+			return nil, ErrPlayerIDInUse
+		}
+
+		// During an active/paused match, an authorized reconnect re-attaches to
+		// the existing snake without resetting its position, score or life state
+		// (preventing dead-snake resurrection or mid-match teleportation).
+		if room.GameState == models.Playing || room.GameState == models.Paused {
+			if !existing.HasSessionToken() {
+				return nil, ErrGameInProgress
+			}
+			existing.ID = uuid.New().String()
+			existing.Name = playerName
+			room.UpdatedAt = time.Now()
+			return existing, nil
+		}
+
+		room.RemovePlayer(playerID)
+	} else if room.GameState == models.Playing || room.GameState == models.Paused {
+		return nil, ErrGameInProgress
+	}
 
 	// Pick the first unused color/spawn slot so a player leaving and another
 	// joining never collides with an existing player's color or spawn point.
@@ -193,12 +374,15 @@ func (gs *GameService) AddPlayerToRoom(roomID, playerID, playerName string) (*mo
 	body := gs.buildInitialBody(startPos, direction)
 	snake := models.NewSnakeWithBody(playerID, playerName, body, direction)
 	snake.Color = playerColors[slotIndex%len(playerColors)]
-
-	if room.AddPlayer(snake, gs.config.MaxPlayers) {
-		return snake, true
+	if bindToken {
+		snake.SetSessionToken(sessionToken)
 	}
 
-	return nil, false
+	if room.AddPlayer(snake, gs.config.MaxPlayers) {
+		return snake, nil
+	}
+
+	return nil, ErrRoomFull
 }
 
 // RemoveSnakeFromRoom removes the one snake owned by a connection. Callers pass
@@ -207,18 +391,33 @@ func (gs *GameService) AddPlayerToRoom(roomID, playerID, playerName string) (*mo
 // linger up to pongWait before its read fails — removing by player_id there
 // would delete the replacement instead of the abandoned snake.
 func (gs *GameService) RemoveSnakeFromRoom(roomID, snakeID string) {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
+		return
+	}
 
-	if room, exists := gs.rooms[roomID]; exists {
-		room.RemoveSnakeByID(snakeID)
-		if len(room.Players) == 0 {
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) {
+		return
+	}
+
+	room.RemoveSnakeByID(snakeID)
+	if len(room.Players) == 0 {
+		gs.roomMutex.Lock()
+		if gs.rooms[roomID] == room {
 			gs.stopGameLoopLocked(roomID)
 			delete(gs.rooms, roomID)
+			delete(gs.roomLocks, roomID)
 			delete(gs.tickCounts, roomID)
-		} else if (room.GameState == models.Playing || room.GameState == models.Paused) && room.CheckGameOver() {
+		}
+		gs.roomMutex.Unlock()
+	} else if (room.GameState == models.Playing || room.GameState == models.Paused) && room.CheckGameOver() {
+		gs.roomMutex.Lock()
+		if gs.rooms[roomID] == room {
 			gs.stopGameLoopLocked(roomID)
 		}
+		gs.roomMutex.Unlock()
 	}
 }
 
@@ -248,17 +447,33 @@ func (gs *GameService) runRoomJanitor() {
 // SweepIdleRooms deletes rooms with no players whose last update is older
 // than idleRoomTTL. Returns the number of rooms removed.
 func (gs *GameService) SweepIdleRooms() int {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	type entry struct {
+		id   string
+		room *models.Room
+		rmu  *sync.RWMutex
+	}
+	gs.roomMutex.RLock()
+	entries := make([]entry, 0, len(gs.rooms))
+	for roomID, room := range gs.rooms {
+		entries = append(entries, entry{id: roomID, room: room, rmu: gs.roomLocks[roomID]})
+	}
+	gs.roomMutex.RUnlock()
 
 	removed := 0
-	for roomID, room := range gs.rooms {
-		if len(room.Players) == 0 && time.Since(room.UpdatedAt) > idleRoomTTL {
-			gs.stopGameLoopLocked(roomID)
-			delete(gs.rooms, roomID)
-			delete(gs.tickCounts, roomID)
-			removed++
+	for _, e := range entries {
+		e.rmu.Lock()
+		if len(e.room.Players) == 0 && time.Since(e.room.UpdatedAt) > idleRoomTTL {
+			gs.roomMutex.Lock()
+			if gs.rooms[e.id] == e.room {
+				gs.stopGameLoopLocked(e.id)
+				delete(gs.rooms, e.id)
+				delete(gs.roomLocks, e.id)
+				delete(gs.tickCounts, e.id)
+				removed++
+			}
+			gs.roomMutex.Unlock()
 		}
+		e.rmu.Unlock()
 	}
 	return removed
 }
@@ -279,11 +494,14 @@ func (gs *GameService) Shutdown() {
 }
 
 func (gs *GameService) MoveSnake(roomID, playerID string, direction models.Direction) bool {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
+		return false
+	}
 
-	room, exists := gs.rooms[roomID]
-	if !exists || room.GameState != models.Playing {
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) || room.GameState != models.Playing {
 		return false
 	}
 
@@ -302,37 +520,52 @@ func (gs *GameService) MoveSnake(roomID, playerID string, direction models.Direc
 }
 
 func (gs *GameService) StartGame(roomID string) bool {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	return gs.startGameInternal(roomID, "")
+}
 
-	if gs.gameLoopCancellers == nil {
+func (gs *GameService) StartGameBy(roomID, snakeID string) bool {
+	return gs.startGameInternal(roomID, snakeID)
+}
+
+func (gs *GameService) startGameInternal(roomID, actorSnakeID string) bool {
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
+		slog.Warn("StartGame failed: room not found", "room_id", roomID)
 		return false
 	}
 
-	room, exists := gs.rooms[roomID]
-	if !exists {
-		log.Printf("StartGame failed: room %s not found", roomID)
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) {
+		return false
+	}
+	if actorSnakeID != "" && room.GetSnakeByID(actorSnakeID) == nil {
 		return false
 	}
 	if room.GameState != models.Waiting {
-		log.Printf("StartGame failed: room %s is not in WAITING state, current: %s", roomID, room.GameState)
+		slog.Debug("StartGame ignored: room not waiting", "room_id", roomID, "state", room.GameState)
 		return false
 	}
 	if !room.CheckAllPlayersReady() {
-		log.Printf("StartGame failed: not all players ready (need at least 2 players, have %d)", len(room.Players))
+		slog.Debug("StartGame ignored: not enough players", "room_id", roomID, "players", len(room.Players))
 		return false
 	}
 
+	gs.roomMutex.Lock()
+	if gs.gameLoopCancellers == nil || gs.rooms[roomID] != room {
+		gs.roomMutex.Unlock()
+		return false
+	}
 	room.GameState = models.Playing
 	room.GameStartTime = new(time.Time)
 	*room.GameStartTime = time.Now()
 	if len(room.Foods) == 0 {
 		gs.generateFood(room)
 	}
-
-	log.Printf("Starting game for room %s with %d players", roomID, len(room.Players))
-
 	gs.startGameLoopLocked(roomID)
+	gs.roomMutex.Unlock()
+
+	slog.Info("Starting game", "room_id", roomID, "players", len(room.Players))
 	return true
 }
 
@@ -343,56 +576,121 @@ func (gs *GameService) startGameLoopLocked(roomID string) {
 }
 
 func (gs *GameService) PauseGame(roomID string) bool {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	return gs.pauseGameInternal(roomID, "")
+}
 
-	room, exists := gs.rooms[roomID]
-	if !exists || room.GameState != models.Playing {
+func (gs *GameService) PauseGameBy(roomID, snakeID string) bool {
+	return gs.pauseGameInternal(roomID, snakeID)
+}
+
+func (gs *GameService) pauseGameInternal(roomID, actorSnakeID string) bool {
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
 		return false
 	}
 
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) || room.GameState != models.Playing {
+		return false
+	}
+	if actorSnakeID != "" {
+		actor := room.GetSnakeByID(actorSnakeID)
+		if actor == nil || !actor.Alive {
+			return false
+		}
+	}
+
+	gs.roomMutex.Lock()
 	gs.stopGameLoopLocked(roomID)
+	gs.roomMutex.Unlock()
+
 	room.GameState = models.Paused
 	room.UpdatedAt = time.Now()
 	return true
 }
 
 func (gs *GameService) ResumeGame(roomID string) bool {
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+	return gs.resumeGameInternal(roomID, "")
+}
 
-	room, exists := gs.rooms[roomID]
-	if !exists || room.GameState != models.Paused || gs.gameLoopCancellers == nil {
+func (gs *GameService) ResumeGameBy(roomID, snakeID string) bool {
+	return gs.resumeGameInternal(roomID, snakeID)
+}
+
+func (gs *GameService) resumeGameInternal(roomID, actorSnakeID string) bool {
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
 		return false
 	}
 
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) || room.GameState != models.Paused {
+		return false
+	}
+	if actorSnakeID != "" {
+		actor := room.GetSnakeByID(actorSnakeID)
+		if actor == nil || !actor.Alive {
+			return false
+		}
+	}
+
+	gs.roomMutex.Lock()
+	if gs.gameLoopCancellers == nil || gs.rooms[roomID] != room {
+		gs.roomMutex.Unlock()
+		return false
+	}
 	room.GameState = models.Playing
 	room.UpdatedAt = time.Now()
-
 	gs.startGameLoopLocked(roomID)
+	gs.roomMutex.Unlock()
 	return true
 }
 
 func (gs *GameService) RestartGame(roomID string) bool {
-	log.Printf("RestartGame called for room %s", roomID)
+	return gs.restartGameInternal(roomID, "")
+}
 
-	gs.roomMutex.Lock()
-	defer gs.roomMutex.Unlock()
+func (gs *GameService) RestartGameBy(roomID, snakeID string) bool {
+	return gs.restartGameInternal(roomID, snakeID)
+}
 
-	room, exists := gs.rooms[roomID]
+func (gs *GameService) restartGameInternal(roomID, actorSnakeID string) bool {
+	room, rmu, exists := gs.getRoomAndLock(roomID)
 	if !exists {
-		log.Printf("RestartGame failed: room %s not found", roomID)
+		slog.Warn("RestartGame failed: room not found", "room_id", roomID)
 		return false
 	}
 
+	rmu.Lock()
+	defer rmu.Unlock()
+	if !gs.isActiveRoom(roomID, room) {
+		return false
+	}
+	if actorSnakeID != "" {
+		actor := room.GetSnakeByID(actorSnakeID)
+		if actor == nil {
+			return false
+		}
+		// Eliminated players cannot interrupt an ongoing match; once finished
+		// or waiting, any seated member may reset the room.
+		if (room.GameState == models.Playing || room.GameState == models.Paused) && !actor.Alive {
+			return false
+		}
+	}
+
+	gs.roomMutex.Lock()
 	gs.stopGameLoopLocked(roomID)
+	gs.tickCounts[roomID] = 0
+	gs.roomMutex.Unlock()
+
 	room.GameState = models.Waiting
 	room.UpdatedAt = time.Now()
 	room.GameStartTime = nil
 	room.GameEndTime = nil
 	room.Foods = make([]*models.Food, 0)
 	room.RotateObstacles()
-	gs.tickCounts[roomID] = 0
 
 	for i, snake := range room.Players {
 		// A disconnected player's slot can still be claimed after restart.
@@ -404,7 +702,7 @@ func (gs *GameService) RestartGame(roomID string) bool {
 		snake.Reset(gs.buildInitialBody(startPos, direction), direction)
 	}
 
-	log.Printf("RestartGame completed for room %s", roomID)
+	slog.Info("RestartGame completed", "room_id", roomID)
 	return true
 }
 
@@ -430,8 +728,8 @@ func (gs *GameService) gameLoop(roomID string, cancel <-chan struct{}) {
 
 			if (elapsed > interval || gap > 2*interval) && time.Since(lastWarn) > 5*time.Second {
 				lastWarn = time.Now()
-				log.Printf("room %s game loop behind: tick took %v, %v since previous tick (interval %v)",
-					roomID, elapsed, gap, interval)
+				slog.Warn("room game loop behind",
+					"room_id", roomID, "elapsed", elapsed, "gap", gap, "interval", interval)
 			}
 
 			if gameOver {
@@ -444,19 +742,33 @@ func (gs *GameService) gameLoop(roomID string, cancel <-chan struct{}) {
 }
 
 func (gs *GameService) updateGameState(roomID string, cancel <-chan struct{}) bool {
-	gs.roomMutex.Lock()
-
-	room, exists := gs.rooms[roomID]
-	// Ticker and cancellation can both be ready after a pause or restart.
-	// Only the currently registered loop may advance or finish this round.
-	if !exists || room.GameState != models.Playing || gs.gameLoopCancellers[roomID] != cancel {
-		gs.roomMutex.Unlock()
+	room, rmu, exists := gs.getRoomAndLock(roomID)
+	if !exists {
 		return true
 	}
 
+	rmu.Lock()
+	gs.roomMutex.Lock()
+	// Ticker and cancellation can both be ready after a pause or restart.
+	// Only the currently registered loop may advance or finish this round.
+	if gs.rooms[roomID] != room || room.GameState != models.Playing || gs.gameLoopCancellers[roomID] != cancel {
+		gs.roomMutex.Unlock()
+		rmu.Unlock()
+		return true
+	}
 	gs.tickCounts[roomID]++
 	tick := gs.tickCounts[roomID]
+	callback := gs.stateUpdateCallback
+	gs.roomMutex.Unlock()
+
 	prevHeads := make(map[string]models.Point, len(room.Players))
+	willMove := make(map[string]bool, len(room.Players))
+	var shieldBlocked map[string]bool
+	var extraHits map[string]bool
+	hasShieldedMover := false
+
+	// Phase 1: determine each living snake's intended step, stopping before
+	// obstacles and shielded wall impacts without consuming shields early.
 	for _, snake := range room.Players {
 		if !snake.Alive || len(snake.Body) == 0 {
 			continue
@@ -468,37 +780,103 @@ func (gs *GameService) updateGameState(roomID string, cancel <-chan struct{}) bo
 			snake.TickEffects()
 			continue
 		}
-		// Solid obstacles stop the entire body. Resolve the impact together
-		// with head/body collisions so a single shield covers this whole tick.
 		next := snake.Body[0].Step(snake.Direction)
-		if index := slices.Index(room.Obstacles, next); index >= 0 {
+		if index := room.ObstacleAt(next); index >= 0 {
 			snake.ObstacleHit = &room.Obstacles[index]
 			continue
 		}
-		// A shielded snake that would step out of bounds skips the move this
-		// tick and consumes its shield (one-tick grace to turn away), instead
-		// of advancing into an illegal out-of-bounds cell.
+		// Keep a shielded snake in-bounds and resolve the shield consumption
+		// together with all other collisions in checkCollisionsFull
+		// so a single shield covers the entire tick.
 		if snake.Shielded && outOfBounds(next, room.MapSize) {
-			snake.Shielded = false
-			snake.ShieldTimer = 0
-			snake.TickEffects()
+			if shieldBlocked == nil {
+				shieldBlocked = make(map[string]bool, 1)
+			}
+			shieldBlocked[snake.ID] = true
 			continue
 		}
-		snake.Move()
+		willMove[snake.ID] = true
+		if snake.Shielded {
+			hasShieldedMover = true
+		}
 	}
 
-	gs.checkCollisionsWithPrevHeads(room, prevHeads)
+	// Phase 2: only allocate body occupancy maps when at least one moving snake
+	// is shielded, preventing clip-through on body or head-to-head impacts.
+	if hasShieldedMover {
+		occupiedAfterMove := make(map[models.Point]bool, len(room.Players)*4)
+		for _, snake := range room.Players {
+			if !snake.Alive || len(snake.Body) == 0 {
+				continue
+			}
+			keepEnd := len(snake.Body)
+			if willMove[snake.ID] && !snake.WillGrow() && keepEnd > 0 {
+				keepEnd--
+			}
+			for i := 0; i < keepEnd; i++ {
+				occupiedAfterMove[snake.Body[i]] = true
+			}
+		}
+
+		for _, snake := range room.Players {
+			if !snake.Alive || !snake.Shielded || !willMove[snake.ID] {
+				continue
+			}
+			next := snake.Body[0].Step(snake.Direction)
+			blocked := occupiedAfterMove[next]
+			if !blocked {
+				for _, other := range room.Players {
+					if other == snake || !other.Alive || len(other.Body) == 0 || !willMove[other.ID] {
+						continue
+					}
+					otherNext := other.Body[0].Step(other.Direction)
+					if otherNext == next {
+						blocked = true
+						if extraHits == nil {
+							extraHits = make(map[string]bool, 1)
+						}
+						extraHits[other.ID] = true
+					}
+					if next == prevHeads[other.ID] && otherNext == prevHeads[snake.ID] {
+						blocked = true
+						if extraHits == nil {
+							extraHits = make(map[string]bool, 1)
+						}
+						extraHits[other.ID] = true
+					}
+				}
+			}
+			if blocked {
+				willMove[snake.ID] = false
+				if shieldBlocked == nil {
+					shieldBlocked = make(map[string]bool, 1)
+				}
+				shieldBlocked[snake.ID] = true
+			}
+		}
+	}
+
+	for _, snake := range room.Players {
+		if willMove[snake.ID] {
+			snake.Move()
+		}
+	}
+
+	gs.checkCollisionsFull(room, prevHeads, shieldBlocked, extraHits)
 	if len(room.Foods) == 0 || rand.Float32() < 0.02 {
 		gs.generateFood(room)
 	}
 
 	gameOver := room.CheckGameOver()
 	if gameOver {
-		gs.stopGameLoopLocked(roomID)
+		gs.roomMutex.Lock()
+		if gs.rooms[roomID] == room && gs.gameLoopCancellers[roomID] == cancel {
+			gs.stopGameLoopLocked(roomID)
+		}
+		gs.roomMutex.Unlock()
 	}
 	room.UpdatedAt = time.Now()
-	callback := gs.stateUpdateCallback
-	gs.roomMutex.Unlock()
+	rmu.Unlock()
 
 	// Broadcast after unlocking so the callback can safely read room state.
 	if callback != nil {
@@ -513,10 +891,19 @@ func outOfBounds(head, mapSize models.Point) bool {
 }
 
 func (gs *GameService) checkCollisions(room *models.Room) {
-	gs.checkCollisionsWithPrevHeads(room, nil)
+	gs.checkCollisionsFull(room, nil, nil, nil)
 }
 
 func (gs *GameService) checkCollisionsWithPrevHeads(room *models.Room, prevHeads map[string]models.Point) {
+	gs.checkCollisionsFull(room, prevHeads, nil, nil)
+}
+
+func (gs *GameService) checkCollisionsFull(
+	room *models.Room,
+	prevHeads map[string]models.Point,
+	shieldBlocked map[string]bool,
+	extraHits map[string]bool,
+) {
 	// Index heads only. A value of true marks a collision at that cell.
 	// Keep all snakes alive until every impact for the tick is known.
 	hits := make(map[models.Point]bool, len(room.Players))
@@ -573,11 +960,13 @@ func (gs *GameService) checkCollisionsWithPrevHeads(room *models.Room, prevHeads
 			continue
 		}
 		head := snake.Body[0]
+		blocked := snake.ObstacleHit != nil || shieldBlocked[snake.ID]
 
-		if snake.ObstacleHit != nil || hits[head] || outOfBounds(head, room.MapSize) {
+		if blocked || hits[head] || extraHits[snake.ID] || outOfBounds(head, room.MapSize) {
 			snake.KillIfUnshielded()
 		}
-		if snake.ObstacleHit != nil {
+		if blocked {
+			snake.ClearQueuedTurn()
 			snake.TickEffects()
 		}
 	}
@@ -591,7 +980,9 @@ func (gs *GameService) checkCollisionsWithPrevHeads(room *models.Room, prevHeads
 		for i, food := range room.Foods {
 			if snake.Body[0] == food.Pos {
 				snake.GrowWithFood(food.Type)
-				room.Foods = append(room.Foods[:i], room.Foods[i+1:]...)
+				copy(room.Foods[i:], room.Foods[i+1:])
+				room.Foods[len(room.Foods)-1] = nil
+				room.Foods = room.Foods[:len(room.Foods)-1]
 				break
 			}
 		}
@@ -606,6 +997,9 @@ func (gs *GameService) generateFood(room *models.Room) {
 	occupiedCount := len(room.Foods) + len(room.Obstacles)
 	maxSnakeLen := 0
 	for _, snake := range room.Players {
+		if !snake.Alive {
+			continue
+		}
 		occupiedCount += len(snake.Body)
 		maxSnakeLen = max(maxSnakeLen, len(snake.Body))
 	}
@@ -613,6 +1007,9 @@ func (gs *GameService) generateFood(room *models.Room) {
 	occupiedPoints = append(occupiedPoints, room.Obstacles...)
 	var snakeHeads []models.Point
 	for _, snake := range room.Players {
+		if !snake.Alive {
+			continue
+		}
 		occupiedPoints = append(occupiedPoints, snake.Body...)
 		if maxSnakeLen < 5 && len(snake.Body) > 0 {
 			snakeHeads = append(snakeHeads, snake.Body[0])

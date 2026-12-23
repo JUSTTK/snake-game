@@ -1,7 +1,8 @@
 package models
 
 import (
-	"log"
+	"crypto/sha256"
+	"crypto/subtle"
 
 	"github.com/google/uuid"
 )
@@ -21,20 +22,70 @@ const (
 )
 
 type Snake struct {
-	ID          string    `json:"id"`
-	PlayerID    string    `json:"player_id"`
-	Name        string    `json:"name"`
-	Body        []Point   `json:"body"`
-	Direction   Direction `json:"direction"`
-	Alive       bool      `json:"alive"`
-	Color       string    `json:"color"`
-	Score       int       `json:"score"`
-	Shielded    bool      `json:"shielded"`
-	ShieldTimer int       `json:"shield_timer"`
-	Slowed      bool      `json:"slowed"`
-	SlowTimer   int       `json:"slow_timer"`
-	ObstacleHit *Point    `json:"obstacle_hit,omitempty"`
-	targetLen   int
+	ID               string    `json:"id"`
+	PlayerID         string    `json:"player_id"`
+	Name             string    `json:"name"`
+	Body             []Point   `json:"body"`
+	Direction        Direction `json:"direction"`
+	Alive            bool      `json:"alive"`
+	Color            string    `json:"color"`
+	Score            int       `json:"score"`
+	Shielded         bool      `json:"shielded"`
+	ShieldTimer      int       `json:"shield_timer"`
+	Slowed           bool      `json:"slowed"`
+	SlowTimer        int       `json:"slow_timer"`
+	ObstacleHit      *Point    `json:"obstacle_hit,omitempty"`
+	targetLen        int
+	turnApplied      bool
+	queuedDirection  Direction
+	sessionTokenHash [32]byte
+	hasSessionToken  bool
+}
+
+func isOppositeDirection(a, b Direction) bool {
+	return (a == Up && b == Down) ||
+		(a == Down && b == Up) ||
+		(a == Left && b == Right) ||
+		(a == Right && b == Left)
+}
+
+// SetSessionToken binds this snake to a hashed client capability token.
+// If raw is empty, a random unguessable token is generated so other clients
+// cannot hijack this player's slot.
+func (s *Snake) SetSessionToken(raw string) {
+	if raw == "" {
+		raw = uuid.New().String()
+	}
+	s.sessionTokenHash = sha256.Sum256([]byte(raw))
+	s.hasSessionToken = true
+}
+
+// VerifySessionToken checks whether raw matches this snake's bound token in
+// constant time.
+func (s *Snake) VerifySessionToken(raw string) bool {
+	if !s.hasSessionToken || raw == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(raw))
+	return subtle.ConstantTimeCompare(s.sessionTokenHash[:], sum[:]) == 1
+}
+
+// HasSessionToken reports whether this snake is protected by a session token.
+func (s *Snake) HasSessionToken() bool {
+	return s.hasSessionToken
+}
+
+// ClearQueuedTurn discards any buffered second turn (e.g. after a shield block
+// keeps the snake stationary for a tick).
+func (s *Snake) ClearQueuedTurn() {
+	s.turnApplied = false
+	s.queuedDirection = ""
+}
+
+// WillGrow reports whether the next Move will extend Body instead of shifting
+// the tail off its current cell.
+func (s *Snake) WillGrow() bool {
+	return s.targetLen > len(s.Body)
 }
 
 // ParseDirection validates a direction string sent by a client. Unknown values
@@ -90,6 +141,8 @@ func (s *Snake) Reset(body []Point, direction Direction) {
 	s.SlowTimer = 0
 	s.ObstacleHit = nil
 	s.targetLen = len(body)
+	s.turnApplied = false
+	s.queuedDirection = ""
 }
 
 func (p Point) Step(direction Direction) Point {
@@ -108,7 +161,6 @@ func (p Point) Step(direction Direction) Point {
 
 func (s *Snake) Move() {
 	if !s.Alive {
-		log.Printf("Snake %s is not alive, skipping move", s.ID)
 		return
 	}
 
@@ -126,24 +178,43 @@ func (s *Snake) Move() {
 	copy(s.Body[1:], s.Body)
 	s.Body[0] = newHead
 
+	// Promote a buffered second perpendicular turn now that the head has stepped.
+	s.turnApplied = false
+	if s.queuedDirection != "" {
+		next := s.queuedDirection
+		s.queuedDirection = ""
+		if !isOppositeDirection(s.Direction, next) && (len(s.Body) < 2 || s.Body[0].Step(next) != s.Body[1]) {
+			s.Direction = next
+			s.turnApplied = true
+		}
+	}
+
 	s.TickEffects()
 }
 
 func (s *Snake) ChangeDirection(newDirection Direction) {
-	if !((s.Direction == Up && newDirection != Down) ||
-		(s.Direction == Down && newDirection != Up) ||
-		(s.Direction == Left && newDirection != Right) ||
-		(s.Direction == Right && newDirection != Left)) {
+	if newDirection == "" || isOppositeDirection(s.Direction, newDirection) {
 		return
 	}
 
-	// Prevent double-turn 180-degree suicide within a single tick:
-	// reject any heading that steps directly back onto the neck segment.
-	if len(s.Body) >= 2 && s.Body[0].Step(newDirection) == s.Body[1] {
+	// If the current heading has already turned this tick (or the requested
+	// direction would step back onto the unmoved neck), buffer at most one
+	// perpendicular follow-up turn for the next tick instead of dropping it
+	// or reversing into the neck.
+	if s.turnApplied || (len(s.Body) >= 2 && s.Body[0].Step(newDirection) == s.Body[1]) {
+		if s.queuedDirection == "" && newDirection != s.Direction && !isOppositeDirection(s.Direction, newDirection) {
+			s.queuedDirection = newDirection
+		}
+		return
+	}
+
+	if newDirection == s.Direction {
 		return
 	}
 
 	s.Direction = newDirection
+	s.turnApplied = true
+	s.queuedDirection = ""
 }
 
 func (s *Snake) CheckSelfCollision() bool {

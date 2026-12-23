@@ -1,8 +1,21 @@
-import { useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { ViperBody, ViperHead } from './Viper';
 import { useSettingsStore } from '../../store/settingsStore';
+
+function WebGLContextGuard() {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const canvas = gl.domElement;
+    const onLost = (event: Event) => {
+      event.preventDefault();
+    };
+    canvas.addEventListener('webglcontextlost', onLost, false);
+    return () => canvas.removeEventListener('webglcontextlost', onLost, false);
+  }, [gl]);
+  return null;
+}
 
 type Finish = { paint: string; accent: string };
 
@@ -77,7 +90,10 @@ function Sculpture({ paint, accent }: Finish) {
 
 export default function Showroom({ paint, accent }: Finish) {
   const quality = useSettingsStore((s) => s.graphicsQuality);
-  const reduce = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  const reduce = useMemo(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+    []
+  );
   return (
     <Canvas
       camera={{ position: [0, -0.28, 15.7], fov: 34, near: 0.2, far: 30 }}
@@ -85,6 +101,7 @@ export default function Showroom({ paint, accent }: Finish) {
       frameloop={reduce ? 'demand' : 'always'}
       gl={{ alpha: true, antialias: true }}
     >
+      <WebGLContextGuard />
       <hemisphereLight args={['#c3d6ee', '#64565d', 1.05]} />
       <directionalLight position={[-5, 7, 4]} color="#fcfaff" intensity={3.2} />
       <directionalLight position={[2, 4, -6]} color={accent} intensity={7} />
