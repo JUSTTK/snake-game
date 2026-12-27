@@ -7,6 +7,14 @@ export type Direction = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT';
 
 export type FoodType = 'NORMAL' | 'SPECIAL' | 'SLOW' | 'SHIELD' | 'SHRINK';
 
+export const FOOD_MARKER_COLOR: Record<FoodType, string> = {
+  NORMAL: '#ff3b6b',
+  SPECIAL: '#fbbf24',
+  SLOW: '#38bdf8',
+  SHIELD: '#f59e0b',
+  SHRINK: '#c084fc',
+};
+
 export interface Snake {
   id?: string;
   player_id?: string;
@@ -38,6 +46,8 @@ export interface Room {
   game_state: 'WAITING' | 'PLAYING' | 'PAUSED' | 'FINISHED';
   players: Snake[];
   foods: Food[];
+  /** Optional solo relay bonus. Crossing it never changes the snake's length. */
+  pulseRing?: Point;
   obstacles?: Point[];
   map_size: Point;
   tick_interval?: number;

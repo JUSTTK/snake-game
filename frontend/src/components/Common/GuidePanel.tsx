@@ -107,7 +107,7 @@ const ControlsGuide: React.FC<{ keyBindings: KeyBinding }> = ({ keyBindings }) =
       >
         <p className="text-sm font-medium" style={{ color: 'var(--accent-primary)' }}>💡 提示</p>
         <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-          开局前可切换障碍难度，点击布局名称可换图。黄黑路障不可穿越，前方三格内的路障会变红，请提前转向。
+          开局前可切换玩法和难度，点击布局名称换图。前方三格内会提示路障、边界或蛇身，注意提前转向。
         </p>
       </div>
     </div>
@@ -120,13 +120,13 @@ const FoodGuide: React.FC = () => {
     { type: 'SPECIAL', desc: '特殊食物', effect: '增长蛇身，+5分' },
     { type: 'SLOW', desc: '减速食物', effect: '临时降低移动速度，+2分' },
     { type: 'SHIELD', desc: '护盾食物', effect: '获得免死一次的保护，+3分' },
-    { type: 'SHRINK', desc: '缩短食物', effect: '减少蛇身长度1/3，+2分' },
+    { type: 'SHRINK', desc: '缩短食物', effect: '进食后缩短约 1/3，单机最多减 3 节，+2分' },
   ];
 
   return (
     <div className="space-y-3">
       <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-        地图上会随机出现不同类型的食物，蛇身越长越容易出现稀有食物。
+        经典生存随机刷新核心。脉冲接力中核心种类顺序固定，每局路线不同。
       </p>
       {foods.map((f) => {
         const config = FOOD_CONFIG[f.type];
@@ -156,12 +156,13 @@ const FoodGuide: React.FC = () => {
 
 const TipsGuide: React.FC = () => {
   const tips = [
+    { title: '脉冲接力', desc: '在步数耗尽前吃到核心，步数就会重置。每 4 个核心提速一次，第 12 个核心即终点。最后一步吃到也算成功。' },
+    { title: '绕路穿环', desc: '先穿过薄荷绿的环，再吃核心。连续穿环依次加 3、6、9 分，之后每环加 9 分。跳过环会中断连击，赶路时可以直接吃核心。' },
     { title: '规划路线', desc: '提前规划蛇的移动路线，避免被自己的身体困住。' },
-    { title: '利用护盾', desc: '撞上障碍会消耗护盾并停在原地一拍。立刻转向，避免再次撞击。' },
+    { title: '利用护盾', desc: '护盾抵挡一次碰撞，单机会留出半秒让你转向。护盾无法抵消步数耗尽。' },
     { title: '缩短策略', desc: '当蛇身过长时，缩短食物可以帮助你重新获得活动空间。' },
     { title: '减速陷阱', desc: '减速食物虽然降低速度，但在需要精确操控时反而有用。' },
     { title: '边缘行走', desc: '沿着地图边缘移动可以减少被自身困住的风险。' },
-    { title: '稀有食物', desc: '蛇身越长，稀有食物出现概率越高，风险与收益并存。' },
   ];
 
   return (

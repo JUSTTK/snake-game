@@ -7,11 +7,13 @@ import { barrierAlert } from '../../utils/barriers';
 import { ArenaBarriers } from './ArenaBarriers';
 import { useSettingsStore } from '../../store/settingsStore';
 import { CameraController, CameraMode, ViewMode } from './CameraController';
+import { BearingMarker, CoreBearing } from './CoreBearing';
 import { CyberArenaEnvironment } from './CyberArenaEnvironment';
 import { ThreeJSFloor } from './ThreeJSFloor';
 import { ThreeJSFood } from './ThreeJSFood';
 import { ThreeJSSnake } from './ThreeJSSnake';
 import { ParticleEffect, type ParticleEffectProps } from './ParticleEffect';
+import { PulseRing } from './PulseRing';
 import { SnakeTrail } from './SnakeTrail';
 
 export type CameraTargetMode = 'follow' | 'overview';
@@ -64,18 +66,23 @@ function DynamicFog({ near, far }: { near: number; far: number }) {
 
 function Bursts({
   foods,
+  pulseRing,
+  head,
   cellSize,
   playing,
   impact,
   alive,
 }: {
   foods: Food[];
+  pulseRing?: Point;
+  head?: Point;
   cellSize: number;
   playing: boolean;
   impact?: Point;
   alive?: boolean;
 }) {
   const previous = useRef(foods);
+  const previousRing = useRef(pulseRing);
   const serial = useRef(0);
   const [effects, setEffects] = useState<Burst[]>([]);
   const x = impact?.x,
@@ -89,6 +96,18 @@ function Bursts({
     };
     setEffects((old) => old.concat(burst).slice(-8));
   }, [x, y, alive, cellSize]);
+  useEffect(() => {
+    const ring = previousRing.current;
+    previousRing.current = pulseRing;
+    // An unclaimed ring can also vanish when the next leg begins.
+    if (!ring || pulseRing || !playing || head?.x !== ring.x || head.y !== ring.y) return;
+    const burst: Burst = {
+      id: ++serial.current,
+      type: 'turn',
+      position: [(ring.x + 0.5) * cellSize, 0.55 * cellSize, (ring.y + 0.5) * cellSize],
+    };
+    setEffects((old) => old.concat(burst).slice(-8));
+  }, [pulseRing, head, cellSize, playing]);
   useEffect(() => {
     const removed = previous.current.filter(
       (old) => !foods.some((f) => f.pos.x === old.pos.x && f.pos.y === old.pos.y)
@@ -153,6 +172,10 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
   const tight = cameraMode === 'tight';
   const [dx, dz] = direction[focus?.direction ?? 'RIGHT'] ?? direction.RIGHT;
   const idle = room.game_state === 'WAITING' && room.id === 'single-player-room';
+  const marker = useRef<SVGGElement>(null);
+  const target = !isPreview && room.id === 'single-player-room' && room.game_state === 'PLAYING'
+    ? room.foods?.[0]
+    : undefined;
   const px = overview || !head ? width * 0.5 * cellSize : (head.x + 0.5 + (idle ? 0 : dx * 1.2)) * cellSize;
   const py = overview || !head ? 0 : 0.24;
   const pz = overview || !head ? height * 0.5 * cellSize : (head.y + 0.5 + (idle ? 0 : dz * 1.2)) * cellSize;
@@ -172,13 +195,14 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
     []
   );
 
-  return (
+  const board = (
     <Canvas
       dpr={[1, low ? 1 : quality === 'medium' ? 1.2 : 1.65]}
       gl={gl}
       camera={{ fov: 34, near: 0.1, far: 300 }}
     >
       <WebGLContextGuard />
+      {target && <CoreBearing marker={marker} food={target} cellSize={cellSize} />}
       <color attach="background" args={['#080e1b']} />
       <DynamicFog near={Math.max(32, span * 2.4)} far={Math.max(90, span * 4)} />
       <CameraController
@@ -212,6 +236,8 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
             impact={focus?.obstacle_hit}
             alive={focus?.alive}
             foods={room.foods ?? []}
+            pulseRing={room.pulseRing}
+            head={head}
             playing={room.game_state === 'PLAYING'}
             cellSize={cellSize}
           />
@@ -224,18 +250,31 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
       {room.foods?.map((food, i) => (
         <Core key={food.id || i} food={food} cellSize={cellSize} showLight={false} />
       ))}
+      {room.pulseRing && (
+        <PulseRing point={room.pulseRing} cellSize={cellSize} paused={paused} />
+      )}
       {players.map((s) => (
         <React.Fragment key={s.id}>
           <ThreeJSSnake
             snake={s}
             cellSize={cellSize}
             showLight={!low && s === focus}
-            tickIntervalMs={room.tick_interval}
+            tickIntervalMs={
+              room.tick_interval && s.slowed && room.id !== 'single-player-room'
+                ? room.tick_interval * 2
+                : room.tick_interval
+            }
             paused={paused}
           />
           {!low && s.alive !== false && <SnakeTrail snake={s} cellSize={cellSize} maxTrailLength={5} />}
         </React.Fragment>
       ))}
     </Canvas>
+  );
+  return (
+    <>
+      {board}
+      {target && <BearingMarker marker={marker} food={target} />}
+    </>
   );
 };

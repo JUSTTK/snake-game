@@ -13,12 +13,15 @@ import { useSettingsStore } from '../store/settingsStore';
 import type { Direction, Point, Room } from '../types/game';
 import { isTypingTarget } from '../utils/direction';
 import { getLivery } from '../utils/livery';
+import { RELAY_GOAL, RELAY_STAGE_SIZE, relayStage, ringPoints, type Relay } from '../utils/relay';
 import {
   advanceRound,
   createRound,
   directionForKey,
   queueTurn,
+  stepDuration,
   type Difficulty,
+  type SoloMode,
 } from '../utils/singlePlayer';
 
 export type SinglePlayerGameState = 'idle' | 'playing' | 'paused' | 'gameOver';
@@ -39,9 +42,18 @@ const ROOM_STATES: Record<SinglePlayerGameState, Room['game_state']> = {
 
 const levels: Record<Difficulty, string> = { standard: '标准', hard: '困难', extreme: '极限' };
 const layouts = ['折角双墙', '平行闸门', '交错栏道'];
+const modes: Record<SoloMode, string> = { classic: '经典生存', relay: '脉冲接力' };
+const losses = {
+  obstacle: '撞上障碍',
+  boundary: '撞到边界',
+  body: '撞到蛇身',
+  timeout: '步数耗尽',
+  trapped: '无路可走',
+};
 interface ArenaChoice {
   difficulty: Difficulty;
   variant: number;
+  mode: SoloMode;
 }
 function readArena(): ArenaChoice {
   try {
@@ -52,21 +64,44 @@ function readArena(): ArenaChoice {
       Number.isInteger(saved.variant) &&
       layouts[saved.variant]
     ) {
-      return { difficulty: saved.difficulty, variant: saved.variant };
+      return {
+        difficulty: saved.difficulty,
+        variant: saved.variant,
+        mode: saved.mode === 'relay' ? 'relay' : 'classic',
+      };
     }
   } catch {
     // Storage may be disabled.
   }
-  return { difficulty: 'standard', variant: 0 };
+  return { difficulty: 'standard', variant: 0, mode: 'classic' };
 }
 
-function readHighScore() {
+function readHighScore(key = 'snakeHighScore') {
   try {
-    const value = Number(localStorage.getItem('snakeHighScore'));
+    const value = Number(localStorage.getItem(key));
     return Number.isSafeInteger(value) && value > 0 ? value : 0;
   } catch {
     return 0;
   }
+}
+
+function RelayProgress({ relay }: { relay: Relay }) {
+  const { cores, steps, budget, charged, streak, ring } = relay;
+  return (
+    <section className="relay-progress" aria-label="接力进度" data-urgent={steps <= 5}>
+      <div className="relay-count">
+        <span>第 {relayStage(cores)} 阶段</span>
+        <strong>剩余 {steps} 步</strong>
+      </div>
+      <div className="relay-track"><i style={{ width: `${(steps / budget) * 100}%` }} /></div>
+      <div className="relay-details">
+        <span>核心 <b>{cores} / {RELAY_GOAL}</b></span>
+        <span className="ring-score">
+          {charged ? `${streak} 连击 +${ringPoints(streak)}` : ring ? `穿环 +${ringPoints(streak + 1)}` : '直取核心'}
+        </span>
+      </div>
+    </section>
+  );
 }
 
 export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
@@ -79,15 +114,21 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const [startedAt, setStartedAt] = useState(() => new Date());
   const [choice, setChoice] = useState(readArena);
   const [round, setRound] = useState(() =>
-    createRound(width, height, getLivery().accent, choice.difficulty, choice.variant)
+    createRound(width, height, getLivery().accent, choice.difficulty, choice.variant, choice.mode)
   );
   const [impact, setImpact] = useState<Point>();
-  const { snake, food, obstacles } = round;
+  const { snake, food, obstacles, relay } = round;
   const score = snake.score;
-  const won = food === null;
-  const [savedBest] = useState(readHighScore);
+  const won = !food && !round.loss;
+  const [savedBest] = useState(() => readHighScore());
+  const [relayRecords, setRelayRecords] = useState(() => ({
+    standard: readHighScore('snakeRelay:standard'),
+    hard: readHighScore('snakeRelay:hard'),
+    extreme: readHighScore('snakeRelay:extreme'),
+  }));
   const achievementBest = useSettingsStore((s) => s.achievementState.highScore);
-  const highScore = Math.max(savedBest, achievementBest);
+  const isRelay = !!relay;
+  const highScore = isRelay ? relayRecords[choice.difficulty] : Math.max(savedBest, achievementBest);
   const [viewMode, setViewMode] = useState<ViewMode>('isometric');
   const [cameraMode, setCameraMode] = useState<CameraMode>('comfort');
   const [fps, setFps] = useState(0);
@@ -139,6 +180,10 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     setRound(next);
     setImpact(impact);
 
+    if (event === 'ring') {
+      soundManager.play('eat_special');
+      return;
+    }
     if (event === 'move') {
       soundManager.playMoveTick();
       return;
@@ -163,10 +208,10 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       return;
     }
 
-    soundManager.play(event === 'NORMAL' && next.food ? 'eat_normal' : 'eat_special');
+    soundManager.play(next.loss ? 'game_over' : event === 'NORMAL' && next.food ? 'eat_normal' : 'eat_special');
     if (!next.food) setGameState('gameOver');
     updateAchievementState({
-      highScore: Math.max(stats.highScore, savedBest, next.snake.score),
+      ...(!next.relay && { highScore: Math.max(stats.highScore, savedBest, next.snake.score) }),
       longestSnake: Math.max(stats.longestSnake, next.snake.body.length),
       totalFoodEaten: stats.totalFoodEaten + 1,
       slowFoodEaten: stats.slowFoodEaten + Number(event === 'SLOW'),
@@ -174,14 +219,15 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       specialFoodEaten: stats.specialFoodEaten + Number(event === 'SPECIAL'),
       ...(!next.food && {
         totalGamesPlayed: stats.totalGamesPlayed + 1,
-        gamesWithoutDeath: stats.gamesWithoutDeath + 1,
+        totalDeaths: stats.totalDeaths + Number(!!next.loss),
+        gamesWithoutDeath: next.loss ? 0 : stats.gamesWithoutDeath + 1,
       }),
     });
   }, [width, height, savedBest, updateAchievementState]);
 
   const resetRound = useCallback(
-    ({ difficulty, variant }: ArenaChoice, preview: boolean) => {
-      const initial = createRound(width, height, getLivery().accent, difficulty, variant);
+    ({ difficulty, variant, mode }: ArenaChoice, preview: boolean) => {
+      const initial = createRound(width, height, getLivery().accent, difficulty, variant, mode);
       turns.current.length = 0;
       roundRef.current = initial;
       setRound(initial);
@@ -196,7 +242,9 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const startGame = useCallback(() => resetRound(choice, false), [choice, resetRound]);
   const locked = gameState === 'playing' || gameState === 'paused';
   const selectArena = (next: ArenaChoice) => {
-    if (locked || (next.difficulty === choice.difficulty && next.variant === choice.variant)) return;
+    if (locked || (
+      next.mode === choice.mode && next.difficulty === choice.difficulty && next.variant === choice.variant
+    )) return;
     setChoice(next);
     resetRound(next, true);
     try {
@@ -306,7 +354,12 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     let timer: number | null = null;
     let cancelled = false;
     const schedule = () => {
-      const delay = roundRef.current.snake.slowed ? 250 : 150;
+      const current = roundRef.current;
+      // Allow one glance at a newly spawned target before the next turn.
+      // The snake finishes its normal glide, then waits at the core.
+      const leg = current.relay;
+      const newLeg = leg && leg.cores > 0 && leg.steps === leg.budget && !current.shieldSaved;
+      const delay = stepDuration(current) + (newLeg ? 300 : 0);
       timer = window.setTimeout(() => {
         if (cancelled) return;
         moveSnakeRef.current();
@@ -332,17 +385,23 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   }, [gameState]);
 
   useEffect(() => {
-    if (highScore <= readHighScore()) return;
+    const key = isRelay ? `snakeRelay:${choice.difficulty}` : 'snakeHighScore';
+    const best = Math.max(score, highScore);
+    if (isRelay && best <= highScore) return;
+    if (isRelay) setRelayRecords((records) => ({ ...records, [choice.difficulty]: best }));
+    if (best <= readHighScore(key)) return;
     try {
-      localStorage.setItem('snakeHighScore', String(highScore));
+      localStorage.setItem(key, String(best));
     } catch {
-      // Achievements keep the score in memory when storage is unavailable.
+      // The in-memory record still works if storage is unavailable.
     }
-  }, [highScore]);
+  }, [highScore, score, isRelay, choice.difficulty]);
 
   // Keep the food list stable between pickups, so the board can skip its
   // collection effect on ordinary movement ticks.
-  const foods = useMemo(() => (won ? [] : [food]), [food, won]);
+  const foods = useMemo(() => (food ? [food] : []), [food]);
+  const tickInterval = stepDuration(round);
+  const pulseRing = relay?.ring;
   const room = useMemo<Room>(
     () => ({
       id: 'single-player-room',
@@ -351,11 +410,13 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       players: [impact ? { ...snake, obstacle_hit: impact } : snake],
       obstacles,
       foods,
+      pulseRing,
+      tick_interval: tickInterval,
       map_size: { x: width, y: height },
       created_at: startedAt.toISOString(),
       updated_at: new Date().toISOString(),
     }),
-    [width, height, snake, foods, obstacles, impact, gameState, startedAt]
+    [width, height, snake, foods, pulseRing, tickInterval, obstacles, impact, gameState, startedAt]
   );
 
   const playing = gameState === 'playing';
@@ -365,22 +426,41 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     idle: '待机就绪',
     playing: '作战中',
     paused: '已暂停',
-    gameOver: won ? '全场通关' : '本局结束',
+    gameOver: won ? (relay ? '接力通关' : '全场通关') : '本局结束',
   }[gameState];
   const movement =
     controlScheme === 'custom'
       ? [keyBindings.up, keyBindings.left, keyBindings.down, keyBindings.right].join(' ')
       : 'WASD / ↑↓←→';
-  const viewportOverlay = !playing && (
+  const stageUp = relay && relay.cores > 0 && relay.cores % RELAY_STAGE_SIZE === 0;
+  const showStage = stageUp && relay && relay.steps > relay.budget - 5;
+  const viewportOverlay = playing ? (
+    relay && (relay.charged || showStage) && (
+      <div className="relay-flash" key={`${relay.cores}-${relay.rings}`}>
+        {relay.charged
+          ? `穿环 +${ringPoints(relay.streak)} · ${relay.streak} 连击`
+          : `第 ${relayStage(relay.cores)} 阶段 · 加速`}
+      </div>
+    )
+  ) : (
     <div className="deploy">
+      {relay && !over && !paused && (
+        <div className="relay-intro">
+          每段限步，吃满 {RELAY_GOAL} 个核心通关
+          <small>穿环连击 +3 / 6 / 9 · 每 {RELAY_STAGE_SIZE} 个核心提速</small>
+        </div>
+      )}
       {over && (
         <div className="result">
-          {impact ? '撞上障碍' : status} <b>{score} 分</b>
+          {round.loss ? losses[round.loss] : status} <b>{score} 分</b>
+          {relay && (
+            <small>核心 {relay.cores}/{RELAY_GOAL} · 穿环 {relay.rings} 次 · 最高 {relay.bestStreak} 连击</small>
+          )}
         </div>
       )}
       <button className="mode primary" onClick={paused ? pauseGame : startGame}>
         <Icon name="play" />
-        {paused ? '恢复作战' : over ? '再来一局' : '启动引擎 · 开始游戏'}
+        {paused ? '恢复作战' : over ? '再来一局' : relay ? '开始接力' : '启动引擎 · 开始游戏'}
         <kbd>{keyBindings.pause === 'Space' ? 'SPACE' : keyBindings.pause}</kbd>
       </button>
     </div>
@@ -394,7 +474,25 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       <header className="arena-top">
         <IconButton icon="back" label="返回大厅" onClick={() => navigate('/')} />
         <h1>NEON SNAKE 3D</h1>
-        <span className="game-label">单机模式</span>
+        {!!obstacles.length && !locked ? (
+          <div className="solo-modes" role="group" aria-label="单机玩法">
+            {(Object.keys(modes) as SoloMode[]).map((mode) => (
+              <button
+                key={mode}
+                aria-pressed={mode === choice.mode}
+                onClick={() => selectArena({ ...choice, mode })}
+              >
+                {modes[mode]}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="game-label solo-label">
+            {relay ? '脉冲接力' : '经典生存'}
+            <span className="solo-difficulty"> · {levels[choice.difficulty]}</span>
+            {relay && <span className="mobile-stage"> · 第 {relayStage(relay.cores)} 阶段</span>}
+          </span>
+        )}
         <div className="arena-actions">
           {showFps && <span>{fps} FPS</span>}
           {playing && <IconButton icon="pause" label="暂停作战" onClick={pauseGame} />}
@@ -412,6 +510,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
           onSelectView={setViewMode}
           focusSnakeId={snake.id}
           overlay={viewportOverlay}
+          shieldSaved={round.shieldSaved}
           onSwipe={handleSwipe}
         />
         <aside className="instruments">
@@ -426,7 +525,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
                 <strong>{score}</strong>
               </div>
               <div>
-                <span>历史最高</span>
+                <span>{relay ? `${levels[choice.difficulty]}纪录` : '历史最高'}</span>
                 <strong>{highScore}</strong>
               </div>
             </div>
@@ -444,7 +543,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
             </div>
             <TacticalRadar room={room} focusSnakeId={snake.id} />
           </section>
-          {!!obstacles.length && (
+          {relay && locked ? <RelayProgress relay={relay} /> : !!obstacles.length && (
             <section className="layout-settings" aria-label="竞技场布局">
               <button
                 className="swap-layout"

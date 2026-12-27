@@ -79,6 +79,49 @@ describe('solo game timer and input', () => {
     expect(soundManager.play).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps relay progress on pause, allows a look at the next target and saves separate records', () => {
+    const select = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+    select('脉冲接力');
+    expect(room().pulseRing).toEqual({ x: 13, y: 9 });
+    key(' ');
+    advance(3 * 170);
+    key('ArrowUp');
+    advance(170);
+    expect(room().pulseRing).toBeUndefined();
+    expect(room().players[0].score).toBe(3);
+    expect(room().players[0].body).toHaveLength(6);
+    expect(useSettingsStore.getState().achievementState.totalFoodEaten).toBe(0);
+    key(' ');
+    advance(5000);
+    expect(screen.getByText('剩余 13 步')).toBeVisible();
+    key(' ');
+    key('ArrowRight');
+    advance(340);
+    key('ArrowDown');
+    advance(170);
+    expect(room().players[0].score).toBe(4);
+    expect(room().foods[0].type).toBe('SHIELD');
+    expect(useSettingsStore.getState().achievementState).toMatchObject({ totalFoodEaten: 1, highScore: 0 });
+    expect(localStorage.getItem('snakeHighScore')).toBe('19');
+    expect(localStorage.getItem('snakeRelay:standard')).toBe('4');
+    advance(469);
+    expect(room().players[0].body[0]).toEqual({ x: 15, y: 10 });
+    advance(1);
+    expect(room().players[0].body[0]).toEqual({ x: 15, y: 11 });
+    select('重新部署');
+    expect(room().players[0].score).toBe(0);
+    expect(screen.getByText('剩余 17 步')).toBeVisible();
+    advance(1700);
+    expect(room().game_state).toBe('PLAYING');
+    advance(300);
+    expect(room().game_state).toBe('FINISHED');
+    select('困难');
+    expect(screen.getByText('困难纪录').nextElementSibling).toHaveTextContent('0');
+    select('经典生存');
+    expect(room().pulseRing).toBeUndefined();
+    expect(screen.getByText('历史最高').nextElementSibling).toHaveTextContent('19');
+  });
+
   it('counts a completed board once, stops its timer and permits a fresh round', () => {
     cleanup();
     render(

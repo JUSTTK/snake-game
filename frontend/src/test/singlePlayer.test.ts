@@ -63,6 +63,15 @@ describe('single-player rounds', () => {
     expect(shrunk.snake.score).toBe(2);
     expect(start.snake.body).toHaveLength(6);
   });
+
+  it('caps late-game shrinkage at three segments after growth', () => {
+    const round = createRound(64, 8, '#abc');
+    round.snake.body = Array.from({ length: 30 }, (_, i) => ({ x: 32 - i, y: 4 }));
+    round.food = { pos: { x: 33, y: 4 }, type: 'SHRINK' };
+    const next = advanceRound(round, 'RIGHT', 64, 8).round;
+    expect(next.snake.body).toHaveLength(28);
+    expect(next.snake.score).toBe(2);
+  });
 });
 
 describe('single-player input', () => {

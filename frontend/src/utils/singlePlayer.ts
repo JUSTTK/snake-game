@@ -1,19 +1,24 @@
 import { FOOD_CONFIG, type Direction, type Food, type FoodType, type Point, type Snake } from '../types/game';
 import { isReverseDirection, keyToDirection } from './direction';
 import { buildObstacles, type Difficulty } from './obstacles';
+import { RELAY_GOAL, relayStage, ringPoints, startLeg, type Relay } from './relay';
 import type { KeyBinding } from '../store/settingsStore';
 
 export type { Difficulty } from './obstacles';
+export type SoloMode = 'classic' | 'relay';
 
 export interface Round {
   snake: Snake & { score: number };
   food: Food | null;
   obstacles: Point[];
+  relay?: Relay;
+  shieldSaved?: boolean;
+  loss?: 'obstacle' | 'boundary' | 'body' | 'timeout' | 'trapped';
 }
 
 interface Step {
   round: Round;
-  event: 'move' | 'blocked' | 'lost' | FoodType;
+  event: 'move' | 'blocked' | 'lost' | 'ring' | FoodType;
   impact?: Point;
 }
 
@@ -66,13 +71,14 @@ export function spawnFood(width: number, height: number, body: Point[], obstacle
 }
 
 export function createRound(
-  width: number, height: number, color: string, difficulty: Difficulty = 'standard', variant = 0
+  width: number, height: number, color: string, difficulty: Difficulty = 'standard', variant = 0,
+  mode: SoloMode = 'classic'
 ): Round {
   const vertical = width === 1;
   const span = vertical ? height : width;
   const head = Math.max(0, Math.min(span - 2, Math.floor(span / 2)));
   const point = (i: number) => vertical ? { x: 0, y: i } : { x: i, y: Math.floor(height / 2) };
-  return {
+  const round: Round = {
     obstacles: buildObstacles(width, height, difficulty, variant),
     snake: {
       id: 'single-player',
@@ -89,6 +95,21 @@ export function createRound(
     },
     food: span > 1 ? { pos: point(Math.min(head + 5, span - 1)), type: 'NORMAL' } : null,
   };
+  if (mode === 'relay' && round.food && width >= 10 && height >= 10) {
+    return { ...round, ...startLeg(width, height, round.snake.body, round.obstacles, difficulty, undefined, round.food) };
+  }
+  return round;
+}
+
+export function stepDuration({ snake, relay, shieldSaved }: Round) {
+  if (shieldSaved) return 500;
+  const base = relay ? 190 - 20 * relayStage(relay.cores) : 150;
+  return snake.slowed ? base + 100 : base;
+}
+
+// Keep the early relief without erasing dozens of pickups late in a run.
+export function shrinkLength(lengthAfterEating: number) {
+  return Math.max(3, lengthAfterEating - Math.min(3, Math.floor(lengthAfterEating / 3)));
 }
 
 export function directionForKey(key: string, custom?: KeyBinding): Direction | null {
@@ -111,7 +132,7 @@ export function queueTurn(turns: Direction[], heading: Direction, next: Directio
 }
 
 export function advanceRound(
-  { snake, food, obstacles = [] }: Omit<Round, 'obstacles'> & { obstacles?: Point[] },
+  { snake, food, obstacles = [], relay }: Omit<Round, 'obstacles'> & { obstacles?: Point[] },
   direction: Direction, width: number, height: number
 ): Step {
   const delta = DELTAS[direction];
@@ -120,24 +141,25 @@ export function advanceRound(
   const eaten = food?.pos.x === x && food.pos.y === y ? food.type : null;
   const solidLength = snake.body.length - (eaten ? 0 : 1);
   const impact = obstacles.find((p) => p.x === x && p.y === y);
-  const collision = impact || x < 0 || x >= width || y < 0 || y >= height ||
-    snake.body.some((p, index) => index < solidLength && p.x === x && p.y === y);
+  const outside = x < 0 || x >= width || y < 0 || y >= height;
+  const collision = impact || outside || snake.body.some((p, index) => index < solidLength && p.x === x && p.y === y);
 
   if (collision) {
     if (snake.shielded) {
       return {
-        round: { snake: { ...snake, shielded: false, shieldTimer: 0 }, food, obstacles },
+        round: { snake: { ...snake, shielded: false, shieldTimer: 0 }, food, obstacles, relay, shieldSaved: true },
         event: 'blocked',
         impact,
       };
     }
-    return { round: { snake: { ...snake, alive: false }, food, obstacles }, event: 'lost', impact };
+    const loss = impact ? 'obstacle' : outside ? 'boundary' : 'body';
+    return { round: { snake: { ...snake, alive: false }, food, obstacles, relay, loss }, event: 'lost', impact };
   }
 
   const body = [{ x, y }, ...snake.body];
   if (!eaten) body.pop();
   if (eaten === 'SHRINK' && body.length > 3) {
-    body.length = Math.max(3, body.length - Math.floor(body.length / 3));
+    body.length = shrinkLength(body.length);
   }
   const shieldTimer = eaten === 'SHIELD' ? 30 : Math.max(0, (snake.shieldTimer ?? 0) - 1);
   const slowTimer = eaten === 'SLOW' ? 25 : Math.max(0, (snake.slowTimer ?? 0) - 1);
@@ -151,6 +173,32 @@ export function advanceRound(
     slowTimer,
     slowed: slowTimer > 0,
   };
+  if (relay) {
+    if (eaten) {
+      const leg = startLeg(width, height, body, obstacles, relay.difficulty, relay);
+      if (!leg.food && leg.relay.cores < RELAY_GOAL) {
+        return { round: { ...leg, snake: { ...next, alive: false }, obstacles, loss: 'trapped' }, event: eaten };
+      }
+      return { round: { snake: next, obstacles, ...leg }, event: eaten };
+    }
+    const progress = { ...relay, steps: relay.steps - 1 };
+    const round = { snake: next, food, obstacles, relay: progress };
+    // Reaching the core on the last step counts. The optional ring cannot
+    // rescue a missed deadline or consume a shield in place of a move.
+    if (!progress.steps) {
+      return { round: { ...round, snake: { ...next, alive: false }, loss: 'timeout' }, event: 'lost' };
+    }
+    if (relay.ring?.x === x && relay.ring.y === y) {
+      progress.ring = undefined;
+      progress.charged = true;
+      progress.rings++;
+      progress.streak++;
+      progress.bestStreak = Math.max(progress.bestStreak, progress.streak);
+      next.score += ringPoints(progress.streak);
+      return { round, event: 'ring' };
+    }
+    return { round, event: 'move' };
+  }
   return {
     round: { snake: next, food: eaten ? spawnFood(width, height, body, obstacles) : food, obstacles },
     event: eaten ?? 'move',

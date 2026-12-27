@@ -1,6 +1,38 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('Snake game e2e', () => {
+  test('collects a relay ring, pauses the budget and resets on retry', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/single-player');
+    const mode = page.getByRole('button', { name: '脉冲接力' });
+    const ring = page.locator('[data-layer="pulse-ring"]');
+    await mode.click();
+    await page.reload();
+    await expect(mode).toHaveAttribute('aria-pressed', 'true');
+    await expect(ring).toBeVisible();
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1300));
+    await page.keyboard.press('Space');
+    await page.clock.runFor(520);
+    await page.keyboard.press('ArrowUp');
+    await page.clock.runFor(170);
+    await expect(ring).toHaveCount(0);
+    await expect(page.locator('.relay-details')).toContainText('1 连击 +3');
+    await page.keyboard.press('Space');
+    await page.clock.runFor(800);
+    await expect(page.locator('.relay-count')).toContainText('剩余 13 步');
+    await page.keyboard.press('Space');
+    await page.clock.runFor(345);
+    await expect(page.locator('.result')).toContainText('撞上障碍');
+    await page.keyboard.press('Space');
+    await expect(ring).toBeVisible();
+    await expect(page.locator('.relay-count')).toContainText('剩余 17 步');
+    await expect(page.locator('.scores strong').last()).toHaveText('3');
+    expect(errors).toEqual([]);
+  });
+
   test('remembers the layout, marks the obstacle hit and clears it on retry', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -9,6 +41,7 @@ test.describe('Snake game e2e', () => {
     });
     await page.goto('/single-player');
     const walls = page.locator('[data-layer="obstacles"]');
+    const alertCell = page.locator('[data-layer="obstacle-alert"]');
     const change = page.getByRole('button', { name: '更换布局' });
     const level = page.getByRole('button', { name: '困难' });
     await expect(walls).toBeAttached();
@@ -28,11 +61,15 @@ test.describe('Snake game e2e', () => {
     await page.keyboard.press('ArrowUp');
     await page.clock.runFor(310);
     await expect(page.locator('.barrier-alert')).toContainText('1 格');
+    await expect(alertCell).toHaveAttribute('x', '100');
+    await expect(alertCell).toHaveAttribute('y', '70');
     await page.clock.runFor(150);
     await expect(page.locator('.result')).toContainText('撞上障碍');
+    await expect(alertCell).toBeVisible();
     await page.keyboard.press('Space');
     await expect(page.locator('.result')).toHaveCount(0);
     await expect(page.locator('.barrier-alert')).toHaveCount(0);
+    await expect(alertCell).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

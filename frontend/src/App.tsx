@@ -129,7 +129,7 @@ function Garage({ login = false }: { login?: boolean }) {
       </div>
       <footer className="garage-foot">
         <div className="record">
-          <Icon name="trophy" size={18} /> 最高分{' '}
+          <Icon name="trophy" size={18} /> 经典最高分{' '}
           <strong>{Math.max(best, achievementState.highScore)}</strong>
           <i />
           <Icon name="medal" size={19} /> 成就{' '}

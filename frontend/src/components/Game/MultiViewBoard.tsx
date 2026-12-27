@@ -1,8 +1,10 @@
 import React, { useRef } from 'react';
 import type { Direction, Room } from '../../types/game';
-import { barrierAlert } from '../../utils/barriers';
+import { collisionAlert } from '../../utils/barriers';
 import { CameraMode, VIEW_MODE_LABELS, VIEW_MODES, ViewMode } from './CameraController';
 import { ThreeJSGameBoard } from './ThreeJSGameBoard';
+
+const hazardNames = { barrier: '障碍', edge: '边界', self: '蛇身' };
 
 interface MultiViewBoardProps {
   room: Room;
@@ -11,6 +13,7 @@ interface MultiViewBoardProps {
   cameraMode: CameraMode;
   onSelectView: (viewMode: ViewMode) => void;
   focusSnakeId?: string;
+  shieldSaved?: boolean;
   overlay?: React.ReactNode;
   onSwipe?: (direction: Direction) => void;
 }
@@ -22,12 +25,13 @@ export const MultiViewBoard: React.FC<MultiViewBoardProps> = ({
   cameraMode,
   onSelectView,
   focusSnakeId,
+  shieldSaved = false,
   overlay,
   onSwipe,
 }) => {
   const start = useRef<{ x: number; y: number } | null>(null);
   const focus = room.players.find((s) => s.id === focusSnakeId);
-  const hazard = barrierAlert(room, focus);
+  const hazard = shieldSaved ? undefined : collisionAlert(room, focus);
   return (
     <section className="viewport" data-overview={selectedView === 'top' && cameraMode === 'comfort'}>
       <div className="cameras" aria-label="游戏视角">
@@ -77,13 +81,13 @@ export const MultiViewBoard: React.FC<MultiViewBoardProps> = ({
           focusSnakeId={focusSnakeId}
         />
       </div>
-      {hazard && room.game_state === 'PLAYING' && (
-        <div className="barrier-alert" data-urgent={hazard.steps <= 1}>
-          {hazard.steps ? (
+      {(shieldSaved || hazard) && room.game_state === 'PLAYING' && (
+        <div className="barrier-alert" data-urgent={!hazard || hazard.steps <= 1}>
+          {hazard?.steps ? (
             <>
-              前方障碍 <b>{hazard.steps} 格</b>
+              前方{hazardNames[hazard.kind]} <b>{hazard.steps} 格</b>
             </>
-          ) : focus?.alive ? (
+          ) : shieldSaved || focus?.alive ? (
             '护盾抵挡 · 立即转向'
           ) : (
             '撞上障碍 · 已出局'

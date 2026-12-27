@@ -1,19 +1,11 @@
 import React from 'react';
-import { Food, Room } from '../../types/game';
+import { FOOD_MARKER_COLOR, type Room } from '../../types/game';
 import { barrierAlert } from '../../utils/barriers';
 
 interface TacticalRadarProps {
   room: Room;
   focusSnakeId?: string;
 }
-
-const FOOD_RADAR_COLOR: Record<Food['type'], string> = {
-  NORMAL: '#ff3b6b',
-  SPECIAL: '#fbbf24',
-  SLOW: '#38bdf8',
-  SHIELD: '#f59e0b',
-  SHRINK: '#c084fc',
-};
 
 /**
  * Zero-WebGL, ultra-crisp 2D SVG Cyber Tactical Radar for instant food & snake tracking.
@@ -26,20 +18,24 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = React.memo(({ room, f
   const vbH = rows * cell;
 
   const primaryFood = room.foods?.[0];
+  const ring = room.pulseRing;
   const hazard = barrierAlert(
     room,
     room.players.find((s) => s.id === focusSnakeId)
   );
-  const walls = React.useMemo(
-    () =>
-      room.obstacles
-        ?.map(
-          ({ x, y }) =>
-            `M${x * cell + 2} ${y * cell + 0.6}h6l1.4 1.4v6L${x * cell + 8} ${y * cell + 9.4}h-6L${x * cell + 0.6} ${y * cell + 8}v-6z`
-        )
-        .join(''),
-    [room.obstacles]
-  );
+  // Two static paths for the entire layout, even on the densest board.
+  const walls = React.useMemo(() => {
+    if (!room.obstacles?.length) return;
+    let plates = '';
+    let crosses = '';
+    for (const { x, y } of room.obstacles) {
+      const left = x * cell;
+      const top = y * cell;
+      plates += `M${left + 2} ${top + 0.5}h6l1.5 1.5v6l-1.5 1.5h-6l-1.5-1.5v-6z`;
+      crosses += `M${left + 2.4} ${top + 2.4}l5.2 5.2m0-5.2l-5.2 5.2`;
+    }
+    return { plates, crosses };
+  }, [room.obstacles]);
 
   return (
     <div className="relative flex h-full w-full flex-col items-center justify-center bg-[#030916] p-3">
@@ -89,9 +85,15 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = React.memo(({ room, f
             strokeWidth="0.6"
           />
 
-          {walls && <path data-layer="obstacles" d={walls} fill="#e9a445" />}
+          {walls && (
+            <>
+              <path data-layer="obstacles" d={walls.plates} fill="#471853" />
+              <path d={walls.crosses} fill="none" stroke="#ff65ea" strokeWidth={2.1} strokeLinecap="round" />
+            </>
+          )}
           {hazard && (
             <rect
+              data-layer="obstacle-alert"
               x={hazard.cell.x * cell}
               y={hazard.cell.y * cell}
               width={cell}
@@ -105,7 +107,7 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = React.memo(({ room, f
           {room.foods?.map((food, idx) => {
             const fx = food.pos.x * cell + cell / 2;
             const fy = food.pos.y * cell + cell / 2;
-            const color = FOOD_RADAR_COLOR[food.type] ?? '#ff3b6b';
+            const color = FOOD_MARKER_COLOR[food.type] ?? FOOD_MARKER_COLOR.NORMAL;
             return (
               <g key={`radar-food-${idx}`}>
                 <circle cx={fx} cy={fy} r={cell * 0.85} fill={color} opacity="0.24" />
@@ -113,6 +115,19 @@ export const TacticalRadar: React.FC<TacticalRadarProps> = React.memo(({ room, f
               </g>
             );
           })}
+
+          {ring && (
+            <g
+              data-layer="pulse-ring"
+              transform={`translate(${(ring.x + 0.5) * cell} ${(ring.y + 0.5) * cell})`}
+              fill="none"
+              stroke="#49ffd1"
+            >
+              <title>脉冲环 [{ring.x}, {ring.y}]</title>
+              <circle r={cell * 0.39} strokeWidth={4} opacity={0.25} />
+              <circle r={cell * 0.36} strokeWidth={2.2} />
+            </g>
+          )}
 
           {/* Snakes */}
           {room.players?.map((snake) => {

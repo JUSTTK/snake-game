@@ -44,7 +44,7 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = React.memo(({
     if (snake.id === 'single-player') return getLivery().paint;
     return scratchColor.set(snake.color || '#35ffe1').lerp(blendBase, 0.43).getStyle();
   }, [alive, snake.id, snake.color]);
-  const duration = snake.slowed ? (tickIntervalMs ? tickIntervalMs * 2 : 250) : (tickIntervalMs ?? 150);
+  const duration = tickIntervalMs ?? (snake.slowed ? 250 : 150);
 
   useLayoutEffect(() => {
     const next = snake.body;

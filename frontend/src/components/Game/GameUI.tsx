@@ -192,7 +192,7 @@ export function GameUI() {
       <footer className="core-guide">
         {room.players.length < 2
           ? '至少 2 人才能开局，邀请好友输入相同的房间 ID。'
-          : '避开黄黑障碍 · 最后一条存活的蛇获胜'}
+          : '避开霓虹 X 路障 · 最后一条存活的蛇获胜'}
       </footer>
     </main>
   );
