@@ -95,6 +95,8 @@ describe('useGameStore', () => {
     useGameStore.getState().setConnected(true);
     useGameStore.getState().startGame();
     expect(gameAPI.sendMessage).toHaveBeenCalledWith('START_GAME');
+    useGameStore.getState().startGame(true);
+    expect(gameAPI.sendMessage).toHaveBeenLastCalledWith('START_GAME', 'COUNTDOWN');
   });
 
   it('should send RESTART_GAME when connected', () => {

@@ -93,6 +93,10 @@ func (gs *GameService) GetUpdateInterval() int {
 	return gs.config.UpdateInterval
 }
 
+func (gs *GameService) GetMaxPlayers() int {
+	return gs.config.MaxPlayers
+}
+
 func (gs *GameService) getRoomAndLock(roomID string) (*models.Room, *sync.RWMutex, bool) {
 	gs.roomMutex.RLock()
 	room, exists := gs.rooms[roomID]
@@ -520,14 +524,14 @@ func (gs *GameService) MoveSnake(roomID, playerID string, direction models.Direc
 }
 
 func (gs *GameService) StartGame(roomID string) bool {
-	return gs.startGameInternal(roomID, "")
+	return gs.startGameInternal(roomID, "", false)
 }
 
-func (gs *GameService) StartGameBy(roomID, snakeID string) bool {
-	return gs.startGameInternal(roomID, snakeID)
+func (gs *GameService) StartGameBy(roomID, snakeID string, withCountdown bool) bool {
+	return gs.startGameInternal(roomID, snakeID, withCountdown)
 }
 
-func (gs *GameService) startGameInternal(roomID, actorSnakeID string) bool {
+func (gs *GameService) startGameInternal(roomID, actorSnakeID string, withCountdown bool) bool {
 	room, rmu, exists := gs.getRoomAndLock(roomID)
 	if !exists {
 		slog.Warn("StartGame failed: room not found", "room_id", roomID)
@@ -557,22 +561,25 @@ func (gs *GameService) startGameInternal(roomID, actorSnakeID string) bool {
 		return false
 	}
 	room.GameState = models.Playing
+	if withCountdown {
+		room.CountdownMS = 3000
+	}
 	room.GameStartTime = new(time.Time)
 	*room.GameStartTime = time.Now()
 	if len(room.Foods) == 0 {
 		gs.generateFood(room)
 	}
-	gs.startGameLoopLocked(roomID)
+	gs.startGameLoopLocked(room)
 	gs.roomMutex.Unlock()
 
 	slog.Info("Starting game", "room_id", roomID, "players", len(room.Players))
 	return true
 }
 
-func (gs *GameService) startGameLoopLocked(roomID string) {
+func (gs *GameService) startGameLoopLocked(room *models.Room) {
 	cancel := make(chan struct{})
-	gs.gameLoopCancellers[roomID] = cancel
-	go gs.gameLoop(roomID, cancel)
+	gs.gameLoopCancellers[room.ID] = cancel
+	go gs.gameLoop(room.ID, cancel, room.CountdownMS)
 }
 
 func (gs *GameService) PauseGame(roomID string) bool {
@@ -643,7 +650,7 @@ func (gs *GameService) resumeGameInternal(roomID, actorSnakeID string) bool {
 	}
 	room.GameState = models.Playing
 	room.UpdatedAt = time.Now()
-	gs.startGameLoopLocked(roomID)
+	gs.startGameLoopLocked(room)
 	gs.roomMutex.Unlock()
 	return true
 }
@@ -686,6 +693,7 @@ func (gs *GameService) restartGameInternal(roomID, actorSnakeID string) bool {
 	gs.roomMutex.Unlock()
 
 	room.GameState = models.Waiting
+	room.CountdownMS = 0
 	room.UpdatedAt = time.Now()
 	room.GameStartTime = nil
 	room.GameEndTime = nil
@@ -706,7 +714,19 @@ func (gs *GameService) restartGameInternal(roomID, actorSnakeID string) bool {
 	return true
 }
 
-func (gs *GameService) gameLoop(roomID string, cancel <-chan struct{}) {
+func (gs *GameService) gameLoop(roomID string, cancel <-chan struct{}, countdownMS int) {
+	// Count down on server time even when the movement interval is customized.
+	// The regular first tick follows GO by a full movement interval.
+	for ; countdownMS > 0; countdownMS -= 1000 {
+		select {
+		case <-cancel:
+			return
+		case <-time.After(time.Second):
+			if gs.updateGameState(roomID, cancel) {
+				return
+			}
+		}
+	}
 	interval := time.Duration(gs.config.UpdateInterval) * time.Millisecond
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -756,9 +776,19 @@ func (gs *GameService) updateGameState(roomID string, cancel <-chan struct{}) bo
 		rmu.Unlock()
 		return true
 	}
+	callback := gs.stateUpdateCallback
+	if room.CountdownMS > 0 {
+		// A countdown accepts queued turns but consumes no movement or effects.
+		gs.roomMutex.Unlock()
+		room.CountdownMS -= 1000
+		rmu.Unlock()
+		if callback != nil {
+			callback(roomID)
+		}
+		return false
+	}
 	gs.tickCounts[roomID]++
 	tick := gs.tickCounts[roomID]
-	callback := gs.stateUpdateCallback
 	gs.roomMutex.Unlock()
 
 	prevHeads := make(map[string]models.Point, len(room.Players))

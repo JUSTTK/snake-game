@@ -17,7 +17,7 @@ function WebGLContextGuard() {
   return null;
 }
 
-type Finish = { paint: string; accent: string };
+type Finish = { paint: string; accent: string; closeUp: boolean };
 
 const length = 21;
 const curve = new THREE.CatmullRomCurve3(
@@ -56,21 +56,29 @@ function sample(distance: number, v: THREE.Vector3, time: number) {
   v.x += breath * Math.sin(time * 0.8 + distance * 0.65) * 0.11;
 }
 
-function Sculpture({ paint, accent }: Finish) {
+function Sculpture({ paint, accent, closeUp, reduce }: Finish & { reduce: boolean }) {
   const head = useRef<THREE.Group>(null);
   const root = useRef<THREE.Group>(null);
   const light = useRef<THREE.PointLight>(null);
+  const focus = useRef(0);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => invalidate(), [closeUp, invalidate]);
   useFrame(({ clock, pointer }, delta) => {
-    const t = clock.elapsedTime;
+    const t = reduce ? 0 : clock.elapsedTime;
     if (!head.current || !root.current) return;
     sample(0, head.current.position, t);
     head.current.rotation.set(
       0.22 + 0.045 * Math.sin(t * 1.22),
-      -0.65 + 0.055 * Math.sin(t * 0.75),
+      -0.65 + 0.055 * Math.sin(t * 0.75) + 0.14 * Math.sin(t * 0.39),
       0.11,
       'YXZ'
     );
-    const k = 1 - Math.exp(-4 * delta);
+    // Reframe the same sculpture for the workshop, keeping the head near center.
+    const k = reduce ? 1 : 1 - Math.exp(-6 * delta);
+    focus.current += (Number(closeUp) - focus.current) * k;
+    const zoom = focus.current;
+    root.current.scale.setScalar(1 + 1.05 * zoom);
+    root.current.position.set(2.55 * zoom, -3 * zoom, -zoom);
     root.current.rotation.y += (pointer.x * 0.1 - root.current.rotation.y) * k;
     root.current.rotation.x += (-pointer.y * 0.08 - root.current.rotation.x) * k;
     if (light.current) light.current.intensity = 1.3 + 0.35 * Math.sin(t * 2.2);
@@ -79,7 +87,7 @@ function Sculpture({ paint, accent }: Finish) {
     <group ref={root}>
       <ViperBody sample={sample} length={length} detailed accent={accent} paint={paint} display />
       <group ref={head} scale={1.69}>
-        <ViperHead paint={paint} accent={accent} display>
+        <ViperHead paint={paint} accent={accent} display paused={reduce}>
           <pointLight ref={light} position={[0.69, 0.02, 0.31]} distance={1.24} color={accent} />
           <pointLight position={[0, -0.26, 0.38]} distance={1.05} intensity={0.44} color={accent} />
         </ViperHead>
@@ -88,7 +96,7 @@ function Sculpture({ paint, accent }: Finish) {
   );
 }
 
-export default function Showroom({ paint, accent }: Finish) {
+export default function Showroom({ paint, accent, closeUp }: Finish) {
   const quality = useSettingsStore((s) => s.graphicsQuality);
   const reduce = useMemo(
     () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
@@ -107,7 +115,7 @@ export default function Showroom({ paint, accent }: Finish) {
       <directionalLight position={[2, 4, -6]} color={accent} intensity={7} />
       <directionalLight position={[6, -1, 1]} color="#94beff" intensity={1.25} />
       <pointLight position={[-3, -0.5, 3]} color={accent} intensity={7} distance={6} />
-      <Sculpture paint={paint} accent={accent} />
+      <Sculpture paint={paint} accent={accent} closeUp={closeUp} reduce={reduce} />
     </Canvas>
   );
 }

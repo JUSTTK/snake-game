@@ -1,8 +1,9 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { Direction, Snake } from '../../types/game';
+import type { Direction, Point, Snake } from '../../types/game';
 import { getLivery } from '../../utils/livery';
+import { ParticleEffect } from './ParticleEffect';
 import { ViperBody, ViperHead } from './Viper';
 
 interface ThreeJSSnakeProps {
@@ -11,6 +12,50 @@ interface ThreeJSSnakeProps {
   showLight?: boolean;
   tickIntervalMs?: number;
   paused?: boolean;
+  highlight?: boolean;
+  particles?: boolean;
+  shieldBroken?: boolean;
+  streak?: number;
+}
+
+// The server immediately frees eliminated cells. Scatter the armor once instead
+// of leaving a stationary snake that looks solid in the middle of the arena.
+function ArmorBurst({ body, shield = false }: { body: Point[]; shield?: boolean }) {
+  const origin = useRef(body);
+  const plates = useRef<THREE.InstancedMesh>(null);
+  const pose = useMemo(() => new THREE.Object3D(), []);
+  const elapsed = useRef(0);
+  const count = shield ? 14 : Math.min(84, origin.current.length * 7);
+  useFrame((_, dt) => {
+    const mesh = plates.current;
+    if (!mesh || !mesh.visible) return;
+    const t = elapsed.current += Math.min(0.05, dt);
+    if (t >= 0.67) {
+      mesh.visible = false;
+      return;
+    }
+    for (let i = 0; i < count; i++) {
+      const cell = origin.current[shield ? 0 : Math.floor(i * origin.current.length / count)];
+      const angle = 2.4 * i;
+      const travel = (shield ? 0.58 : 0.12) + t * (0.85 + (i % 5) * 0.25);
+      const height = 0.44 + (1.2 + (i % 6) * 0.53) * t - 8.2 * t * t;
+      const size = (shield ? 0.11 : 0.19) * (1 - t / 0.67);
+      pose.position.set(cell.x + 0.5 + Math.cos(angle) * travel, Math.max(size, height),
+        cell.y + 0.5 + Math.sin(angle) * travel);
+      pose.rotation.set(angle + 9 * t, 5 * t, angle - 11 * t);
+      pose.scale.set(size, size * 0.42, size * 1.6);
+      pose.updateMatrix();
+      mesh.setMatrixAt(i, pose.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+  return (
+    <instancedMesh ref={plates} args={[undefined, undefined, count]} frustumCulled={false}>
+      <octahedronGeometry args={[1]} />
+      <meshStandardMaterial color={shield ? '#ffe99c' : '#acbfd5'} metalness={0.55}
+        roughness={0.32} emissive={shield ? '#ffb21f' : '#4b1821'} />
+    </instancedMesh>
+  );
 }
 
 const yaw: Record<Direction, number> = { DOWN: 0, UP: Math.PI, RIGHT: Math.PI / 2, LEFT: -Math.PI / 2 };
@@ -23,6 +68,10 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = React.memo(({
   showLight = true,
   tickIntervalMs,
   paused = false,
+  highlight = false,
+  particles = false,
+  shieldBroken = false,
+  streak = 0,
 }) => {
   const head = useRef<THREE.Group>(null);
   const shield = useRef<THREE.Mesh>(null);
@@ -102,10 +151,24 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = React.memo(({
     if (shield.current) shield.current.rotation.y = clock.elapsedTime * 0.8;
   }, -2);
 
+  const x = snake.body[0]?.x;
+  const z = snake.body[0]?.y;
+  const blast = useMemo<[number, number, number]>(() => [x + 0.5, 0.43, z + 0.5], [x, z]);
   if (!snake.body.length) return null;
+  if (!alive && snake.id !== 'single-player') {
+    return particles ? (
+      <group scale={cellSize}>
+        <ArmorBurst body={snake.body} />
+        <ParticleEffect position={blast} type="death" isActive />
+      </group>
+    ) : null;
+  }
   return (
     <group scale={cellSize}>
+      {particles && shieldBroken && <ArmorBurst body={snake.body} shield />}
+      {particles && !alive && !snake.obstacle_hit && <ParticleEffect position={blast} type="death" isActive />}
       <ViperBody
+        streak={streak}
         sample={sample}
         length={snake.body.length - 1}
         accent={accent}
@@ -119,6 +182,16 @@ export const ThreeJSSnake: React.FC<ThreeJSSnakeProps> = React.memo(({
         </group>
         {showLight && alive && (
           <pointLight position={[0, 0.51, 0.34]} color={accent} intensity={1.6} distance={3.9} />
+        )}
+        {alive && highlight && (
+          <group position={[0, -0.415, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            {[0, Math.PI].map((a) => (
+              <mesh key={a} rotation={[0, 0, a]}>
+                <ringGeometry args={[0.78, 0.84, 22, 1, -1.04, 2.08]} />
+                <meshBasicMaterial color={accent} toneMapped={false} transparent opacity={0.94} />
+              </mesh>
+            ))}
+          </group>
         )}
         {snake.shielded && (
           <mesh ref={shield}>

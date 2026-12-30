@@ -277,6 +277,49 @@ func TestMultiplayerStateBroadcast(t *testing.T) {
 	expect(a, "FINISHED", 1)
 }
 
+func TestMultiplayerCountdown(t *testing.T) {
+	t.Setenv("GAME_UPDATE_INTERVAL", "100")
+	t.Setenv("MAX_PLAYERS_PER_ROOM", "3")
+	server := newE2EServer(t)
+	defer server.Close()
+	read := func(conn *websocket.Conn) models.Room {
+		t.Helper()
+		var msg struct {
+			Data struct {
+				models.Room
+				MaxPlayers int `json:"max_players"`
+			}
+		}
+		conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatal(err)
+		}
+		if msg.Data.MaxPlayers != 3 {
+			t.Fatalf("wrong number of seats: %d", msg.Data.MaxPlayers)
+		}
+		return msg.Data.Room
+	}
+	a := joinPlayer(t, server, "countdown", "a")
+	read(a)
+	b := joinPlayer(t, server, "countdown", "b")
+	start := read(a).Players[0].Body[0]
+	read(b)
+	if err := a.WriteJSON(handlers.WebSocketMessage{Type: "START_GAME", Data: "COUNTDOWN"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ms := range []int{3000, 2000, 1000, 0} {
+		for _, c := range []*websocket.Conn{a, b} {
+			room := read(c)
+			if room.GameState != models.Playing || room.CountdownMS != ms || room.Players[0].Body[0] != start {
+				t.Fatalf("both players must see a stationary board at %dms, got %+v", ms, room)
+			}
+		}
+	}
+	if read(a).Players[0].Body[0] == start {
+		t.Fatal("movement must start on the first normal tick")
+	}
+}
+
 func TestMultiplayerObstacleImpact(t *testing.T) {
 	t.Setenv("GAME_UPDATE_INTERVAL", "50")
 	gs := services.NewGameService(config.Load())

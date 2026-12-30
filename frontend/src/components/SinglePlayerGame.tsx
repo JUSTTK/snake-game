@@ -1,16 +1,16 @@
 import { Icon, IconButton } from './Common/Arcade';
 import { GuidePanel } from './Common/GuidePanel';
-import { TacticalRadar } from './Game/TacticalRadar';
+import { SoloDebrief } from './Game/SoloDebrief';
+import { RadarDock } from './Game/TacticalRadar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { CameraModeSelector } from './Game/CameraModeSelector';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { CameraMode, ViewMode } from './Game/CameraController';
 import { MultiViewBoard } from './Game/MultiViewBoard';
 import { SettingsPanel } from './Common/SettingsPanel';
 import { AchievementsPanel, AchievementNotification } from './Common/AchievementsPanel';
 import { soundManager } from '../services/soundManager';
 import { useSettingsStore } from '../store/settingsStore';
-import type { Direction, Point, Room } from '../types/game';
+import { FOOD_CONFIG, FOOD_MARKER_COLOR, type Direction, type Point, type Room } from '../types/game';
 import { isTypingTarget } from '../utils/direction';
 import { getLivery } from '../utils/livery';
 import { RELAY_GOAL, RELAY_STAGE_SIZE, relayStage, ringPoints, type Relay } from '../utils/relay';
@@ -22,6 +22,7 @@ import {
   stepDuration,
   type Difficulty,
   type SoloMode,
+  type Round,
 } from '../utils/singlePlayer';
 
 export type SinglePlayerGameState = 'idle' | 'playing' | 'paused' | 'gameOver';
@@ -43,13 +44,15 @@ const ROOM_STATES: Record<SinglePlayerGameState, Room['game_state']> = {
 const levels: Record<Difficulty, string> = { standard: '标准', hard: '困难', extreme: '极限' };
 const layouts = ['折角双墙', '平行闸门', '交错栏道'];
 const modes: Record<SoloMode, string> = { classic: '经典生存', relay: '脉冲接力' };
-const losses = {
-  obstacle: '撞上障碍',
-  boundary: '撞到边界',
-  body: '撞到蛇身',
-  timeout: '步数耗尽',
-  trapped: '无路可走',
-};
+function runRecord(initial: Round, width: number, height: number, best: number) {
+  const visits = new Uint32Array(width * height);
+  const head = initial.snake.body[0];
+  visits[head.y * width + head.x] = 1;
+  return {
+    best, visits, longest: initial.snake.body.length,
+    history: [initial], lastDirection: initial.snake.direction,
+  };
+}
 interface ArenaChoice {
   difficulty: Difficulty;
   variant: number;
@@ -86,19 +89,12 @@ function readHighScore(key = 'snakeHighScore') {
 }
 
 function RelayProgress({ relay }: { relay: Relay }) {
-  const { cores, steps, budget, charged, streak, ring } = relay;
+  const { steps, budget } = relay;
   return (
     <section className="relay-progress" aria-label="接力进度" data-urgent={steps <= 5}>
-      <div className="relay-count">
-        <span>第 {relayStage(cores)} 阶段</span>
-        <strong>剩余 {steps} 步</strong>
-      </div>
-      <div className="relay-track"><i style={{ width: `${(steps / budget) * 100}%` }} /></div>
-      <div className="relay-details">
-        <span>核心 <b>{cores} / {RELAY_GOAL}</b></span>
-        <span className="ring-score">
-          {charged ? `${streak} 连击 +${ringPoints(streak)}` : ring ? `穿环 +${ringPoints(streak + 1)}` : '直取核心'}
-        </span>
+      <div className="relay-count"><span>剩余 </span><strong>{steps}</strong> 步</div>
+      <div className="relay-track" aria-hidden>
+        {Array.from({ length: budget }, (_, i) => <i key={i} data-full={i < steps} />)}
       </div>
     </section>
   );
@@ -112,14 +108,21 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const navigate = useNavigate();
   const [gameState, setGameState] = useState<SinglePlayerGameState>('idle');
   const [startedAt, setStartedAt] = useState(() => new Date());
-  const [choice, setChoice] = useState(readArena);
+  const location = useLocation();
+  const [choice, setChoice] = useState(() => {
+    const saved = readArena();
+    const mode = new URLSearchParams(location.search).get('mode');
+    if (mode === 'classic' || mode === 'relay') saved.mode = mode;
+    return saved;
+  });
+  const [feedback, setFeedback] = useState<{ label: string; color: string; id: number }>();
+  const notice = useRef(0);
   const [round, setRound] = useState(() =>
     createRound(width, height, getLivery().accent, choice.difficulty, choice.variant, choice.mode)
   );
   const [impact, setImpact] = useState<Point>();
   const { snake, food, obstacles, relay } = round;
   const score = snake.score;
-  const won = !food && !round.loss;
   const [savedBest] = useState(() => readHighScore());
   const [relayRecords, setRelayRecords] = useState(() => ({
     standard: readHighScore('snakeRelay:standard'),
@@ -136,6 +139,8 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   // Keep timer and input callbacks independent of React rendering frequency.
   const roundRef = useRef(round);
   const turns = useRef<Direction[]>([]);
+  const record = useRef<ReturnType<typeof runRecord> | null>(null);
+  if (!record.current) record.current = runRecord(round, width, height, highScore);
 
   const keyBindings = useSettingsStore((s) => s.keyBindings);
   const controlScheme = useSettingsStore((s) => s.controlScheme);
@@ -179,8 +184,23 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     roundRef.current = next;
     setRound(next);
     setImpact(impact);
+    const data = record.current!;
+    data.lastDirection = direction;
+    const head = next.snake.body[0];
+    if (head !== previous.snake.body[0]) data.visits[head.y * width + head.x]++;
+    data.longest = Math.max(data.longest, next.snake.body.length);
+    if (next.snake.alive && next.food) {
+      // Each step returns an immutable round. Retain only the last few seconds.
+      data.history.push(next);
+      if (data.history.length > 32) data.history.shift();
+    }
 
     if (event === 'ring') {
+      if (!next.relay) return;
+      setFeedback({
+        id: ++notice.current, color: '#54ffda',
+        label: `穿环 +${ringPoints(next.relay.streak)} · ${next.relay.streak} 连击`,
+      });
       soundManager.play('eat_special');
       return;
     }
@@ -208,6 +228,12 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       return;
     }
 
+    const stageUp = next.relay && next.food && next.relay.cores % RELAY_STAGE_SIZE === 0;
+    setFeedback({
+      id: ++notice.current, color: FOOD_MARKER_COLOR[event],
+      label: `${FOOD_CONFIG[event].label.replace('食物', '核心')} +${FOOD_CONFIG[event].score}` +
+        (stageUp ? ` · 第 ${relayStage(next.relay!.cores)} 阶段加速` : ''),
+    });
     soundManager.play(next.loss ? 'game_over' : event === 'NORMAL' && next.food ? 'eat_normal' : 'eat_special');
     if (!next.food) setGameState('gameOver');
     updateAchievementState({
@@ -230,13 +256,15 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       const initial = createRound(width, height, getLivery().accent, difficulty, variant, mode);
       turns.current.length = 0;
       roundRef.current = initial;
+      record.current = runRecord(initial, width, height, highScore);
+      setFeedback(undefined);
       setRound(initial);
       setImpact(undefined);
       setStartedAt(new Date());
       setGameState(preview ? 'idle' : initial.food ? 'playing' : 'gameOver');
       if (!preview) soundManager.play('game_start');
     },
-    [width, height]
+    [width, height, highScore]
   );
 
   const startGame = useCallback(() => resetRound(choice, false), [choice, resetRound]);
@@ -246,6 +274,9 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
       next.mode === choice.mode && next.difficulty === choice.difficulty && next.variant === choice.variant
     )) return;
     setChoice(next);
+    if (next.mode !== choice.mode && new URLSearchParams(location.search).has('mode')) {
+      navigate('?mode=' + next.mode, { replace: true });
+    }
     resetRound(next, true);
     try {
       localStorage.setItem('snakeArena', JSON.stringify(next));
@@ -254,7 +285,6 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     }
   };
 
-  const restartGame = startGame;
   const pauseGame = useCallback(() => {
     setGameState((state) => {
       if (state === 'playing') return 'paused';
@@ -277,6 +307,7 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
     const handleKeyPress = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        (event.target instanceof Element && event.target.closest('.solo-debrief button, .solo-debrief input')) ||
         event.isComposing ||
         event.ctrlKey ||
         event.metaKey ||
@@ -422,184 +453,166 @@ export const SinglePlayerGame: React.FC<SinglePlayerGameProps> = ({
   const playing = gameState === 'playing';
   const paused = gameState === 'paused';
   const over = gameState === 'gameOver';
-  const status = {
-    idle: '待机就绪',
-    playing: '作战中',
-    paused: '已暂停',
-    gameOver: won ? (relay ? '接力通关' : '全场通关') : '本局结束',
-  }[gameState];
-  const movement =
-    controlScheme === 'custom'
-      ? [keyBindings.up, keyBindings.left, keyBindings.down, keyBindings.right].join(' ')
-      : 'WASD / ↑↓←→';
-  const stageUp = relay && relay.cores > 0 && relay.cores % RELAY_STAGE_SIZE === 0;
-  const showStage = stageUp && relay && relay.steps > relay.budget - 5;
-  const viewportOverlay = playing ? (
-    relay && (relay.charged || showStage) && (
-      <div className="relay-flash" key={`${relay.cores}-${relay.rings}`}>
-        {relay.charged
-          ? `穿环 +${ringPoints(relay.streak)} · ${relay.streak} 连击`
-          : `第 ${relayStage(relay.cores)} 阶段 · 加速`}
-      </div>
-    )
-  ) : (
-    <div className="deploy">
-      {relay && !over && !paused && (
-        <div className="relay-intro">
-          每段限步，吃满 {RELAY_GOAL} 个核心通关
-          <small>穿环连击 +3 / 6 / 9 · 每 {RELAY_STAGE_SIZE} 个核心提速</small>
-        </div>
-      )}
-      {over && (
-        <div className="result">
-          {round.loss ? losses[round.loss] : status} <b>{score} 分</b>
-          {relay && (
-            <small>核心 {relay.cores}/{RELAY_GOAL} · 穿环 {relay.rings} 次 · 最高 {relay.bestStreak} 连击</small>
-          )}
-        </div>
-      )}
-      <button className="mode primary" onClick={paused ? pauseGame : startGame}>
-        <Icon name="play" />
-        {paused ? '恢复作战' : over ? '再来一局' : relay ? '开始接力' : '启动引擎 · 开始游戏'}
-        <kbd>{keyBindings.pause === 'Space' ? 'SPACE' : keyBindings.pause}</kbd>
-      </button>
-    </div>
+  const idle = gameState === 'idle';
+  const data = record.current;
+  const movement = controlScheme === 'custom'
+    ? [keyBindings.up, keyBindings.left, keyBindings.down, keyBindings.right].join(' ')
+    : '方向键 / WASD';
+  const pauseKey = keyBindings.pause === 'Space' ? 'SPACE' : keyBindings.pause;
+  const exit = () => navigate('/');
+  const setup = () => resetRound(choice, true);
+  const active = playing || paused;
+  const showRing = relay?.ring ? ringPoints(relay.streak + 1) : undefined;
+  const urgent = playing && relay && relay.steps <= 5;
+  const tools = (
+    <>
+      <IconButton icon="trophy" label="成就" onClick={() => setAchievementsPanelOpen(true)} />
+      <IconButton icon="settings" label="设置" onClick={() => setSettingsPanelOpen(true)} />
+    </>
   );
+  const guide = <button className="help-link" onClick={() => setGuideOpen(true)}>操作指南</button>;
 
   return (
-    <main className="arena" style={{ '--hot': getLivery().accent } as React.CSSProperties}>
+    <main className="arena" data-state={gameState} data-mode={choice.mode} data-urgent={!!urgent}
+      data-full-map={viewMode === 'top' && cameraMode === 'comfort'}>
       <SettingsPanel />
       <AchievementsPanel />
       <AchievementNotification />
-      <header className="arena-top">
-        <IconButton icon="back" label="返回大厅" onClick={() => navigate('/')} />
-        <h1>NEON SNAKE 3D</h1>
-        {!!obstacles.length && !locked ? (
-          <div className="solo-modes" role="group" aria-label="单机玩法">
-            {(Object.keys(modes) as SoloMode[]).map((mode) => (
-              <button
-                key={mode}
-                aria-pressed={mode === choice.mode}
-                onClick={() => selectArena({ ...choice, mode })}
-              >
-                {modes[mode]}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className="game-label solo-label">
-            {relay ? '脉冲接力' : '经典生存'}
-            <span className="solo-difficulty"> · {levels[choice.difficulty]}</span>
-            {relay && <span className="mobile-stage"> · 第 {relayStage(relay.cores)} 阶段</span>}
-          </span>
-        )}
-        <div className="arena-actions">
-          {showFps && <span>{fps} FPS</span>}
-          {playing && <IconButton icon="pause" label="暂停作战" onClick={pauseGame} />}
-          {gameState !== 'idle' && <IconButton icon="reset" label="重新部署" onClick={restartGame} />}
-          <IconButton icon="trophy" label="成就" onClick={() => setAchievementsPanelOpen(true)} />
-          <IconButton icon="settings" label="设置" onClick={() => setSettingsPanelOpen(true)} />
-        </div>
-      </header>
-      <div className="arena-layout">
-        <MultiViewBoard
-          room={room}
-          cellSize={cellSize}
-          selectedView={viewMode}
-          cameraMode={cameraMode}
-          onSelectView={setViewMode}
-          focusSnakeId={snake.id}
-          overlay={viewportOverlay}
-          shieldSaved={round.shieldSaved}
-          onSwipe={handleSwipe}
-        />
-        <aside className="instruments">
-          <section className="telemetry">
-            <div className="live-state">
-              <span>{status}</span>
-              <small>长度 {snake.body.length}</small>
-            </div>
-            <div className="scores">
-              <div>
-                <span>当前分数</span>
-                <strong>{score}</strong>
-              </div>
-              <div>
-                <span>{relay ? `${levels[choice.difficulty]}纪录` : '历史最高'}</span>
-                <strong>{highScore}</strong>
-              </div>
-            </div>
-          </section>
-          {(snake.shielded || snake.slowed) && (
-            <div className="buffs">
-              {snake.shielded && <span>护盾 · {snake.shieldTimer} 步</span>}
-              {snake.slowed && <span>减速 · {snake.slowTimer} 步</span>}
-            </div>
-          )}
-          <section className="map-display">
-            <div className="radar-label">
-              <Icon name="radar" size={18} /> 战术雷达
-              {!!obstacles.length && <small className="barrier-key">障碍 {obstacles.length} 格</small>}
-            </div>
-            <TacticalRadar room={room} focusSnakeId={snake.id} />
-          </section>
-          {relay && locked ? <RelayProgress relay={relay} /> : !!obstacles.length && (
-            <section className="layout-settings" aria-label="竞技场布局">
-              <button
-                className="swap-layout"
-                aria-label="更换布局"
-                disabled={locked}
-                title={locked ? '本局结束后可更换布局' : '更换布局'}
-                onClick={() =>
-                  selectArena({ ...choice, variant: (choice.variant + 1) % layouts.length })
-                }
-              >
-                <span>{layouts[choice.variant]}</span>
-                {!locked && <Icon name="reset" size={15} />}
-              </button>
-              <div className="difficulty" role="group" aria-label="障碍难度">
-                {(Object.keys(levels) as Difficulty[]).map((level) => (
-                  <button
-                    key={level}
-                    disabled={locked}
-                    aria-pressed={choice.difficulty === level}
-                    onClick={() => selectArena({ ...choice, difficulty: level })}
-                  >
-                    {levels[level]}
+      {guideOpen && <GuidePanel guideOpen setGuideOpen={setGuideOpen} />}
+      <MultiViewBoard
+        room={room}
+        cellSize={cellSize}
+        selectedView={viewMode}
+        cameraMode={cameraMode}
+        onSelectView={setViewMode}
+        onChangeCamera={setCameraMode}
+        focusSnakeId={snake.id}
+        shieldSaved={round.shieldSaved}
+        onSwipe={handleSwipe}
+        ringBonus={showRing}
+        streak={relay?.streak}
+      />
+      <div className="arena-shade" />
+      {idle && (
+        <>
+          <header className="arena-title">
+            <IconButton icon="back" label="返回大厅" onClick={exit} />
+            <h1>NEON SNAKE <em>3D</em></h1>
+          </header>
+          <div className="arena-tools">{tools}</div>
+          <section className="launch" aria-label="作战准备">
+            {!!obstacles.length && (
+              <div className="solo-modes" role="group" aria-label="单机玩法">
+                {(Object.keys(modes) as SoloMode[]).map((mode) => (
+                  <button key={mode} aria-pressed={mode === choice.mode} onClick={() => selectArena({ ...choice, mode })}>
+                    {modes[mode]}
                   </button>
                 ))}
               </div>
-            </section>
+            )}
+            <p className="launch-goal">
+              {relay ? '限步收集 12 个核心，连续穿环额外得分' : '避开路障与蛇身，占满所有可通行的格子'}
+            </p>
+            {!!obstacles.length && (
+              <div className="arena-options">
+                <button className="swap-layout" aria-label="更换布局" title="更换布局"
+                  onClick={() => selectArena({ ...choice, variant: (choice.variant + 1) % layouts.length })}>
+                  <Icon name="reset" size={16} />
+                  {layouts[choice.variant]} <small>{obstacles.length} 格路障</small>
+                </button>
+                <div className="difficulty" role="group" aria-label="障碍难度">
+                  {(Object.keys(levels) as Difficulty[]).map((level) => (
+                    <button key={level} aria-pressed={choice.difficulty === level}
+                      onClick={() => selectArena({ ...choice, difficulty: level })}>
+                      {levels[level]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <button className="launch-go" onClick={startGame}>
+              <Icon name="play" size={19} />
+              {relay ? '开始接力' : '启动引擎 · 开始游戏'}
+              <kbd aria-hidden>{pauseKey}</kbd>
+            </button>
+            <div className="launch-hint">
+              <span className="desktop-hint">{movement} 转向</span>
+              <span className="touch-hint">在棋盘上滑动转向</span>
+              {guide}
+            </div>
+          </section>
+        </>
+      )}
+
+      {active && (
+        <>
+          <div className="live-title">
+            <h1>{modes[choice.mode]}<span>{levels[choice.difficulty]}</span></h1>
+            <div className="relay-details">
+              {relay ? (
+                <>
+                  <span>第 {relayStage(relay.cores)} 阶段</span>
+                  <b>核心 {relay.cores} / {RELAY_GOAL}</b>
+                </>
+              ) : <span>{layouts[choice.variant]}</span>}
+            </div>
+          </div>
+          {relay && <RelayProgress relay={relay} />}
+          {playing && (
+            <div className="arena-tools">
+              <IconButton icon="pause" label="暂停作战" onClick={pauseGame} />
+            </div>
           )}
-          <CameraModeSelector cameraMode={cameraMode} onChange={setCameraMode} />
-          <div className="key-guide">
-            <span>
-              转向<kbd>{movement}</kbd>
-            </span>
-            <span>
-              暂停 / 继续<kbd>{keyBindings.pause === 'Space' ? 'SPACE' : keyBindings.pause}</kbd>
-            </span>
-            <span>
-              触屏<kbd>滑动转向</kbd>
-            </span>
+          {!!relay?.streak && (
+            <div className="combo-readout"><b>×{relay.streak}</b> 连击</div>
+          )}
+          <div className="arena-buffs">
+            {snake.shielded && <span>护盾 · {snake.shieldTimer} 步</span>}
+            {snake.slowed && <span className="buff-slow">减速 · {snake.slowTimer} 步</span>}
           </div>
-        </aside>
-      </div>
-      <footer className="core-guide">
-        <GuidePanel guideOpen={guideOpen} setGuideOpen={setGuideOpen} />
-        {[
-          ['普通', '+1', '#ff587a'],
-          ['量子', '+5', '#ffdc52'],
-          ['减速', '+2', '#63d8ff'],
-          ['护盾', '+3', '#ff9f34'],
-          ['缩短', '+2', '#cc9aff'],
-        ].map(([type, points, color]) => (
-          <div key={type}>
-            <i style={{ color }} />
-            {type} <b>{points}</b>
+        </>
+      )}
+
+      {!over && (
+        <div className="scores">
+          {feedback && active && (
+            <div className="pickup-notice" key={feedback.id} style={{ color: feedback.color }}>{feedback.label}</div>
+          )}
+          {active && <div className="live-score"><strong key={score}>{score}</strong> 得分 <span>长度 {snake.body.length}</span></div>}
+          <div className="record-score">
+            <Icon name="trophy" size={15} />
+            <span>{relay ? `${levels[choice.difficulty]}纪录` : '历史最高'}</span>
+            <strong>{highScore}</strong>
           </div>
-        ))}
-      </footer>
+        </div>
+      )}
+      {showFps && <small className="arena-fps">{fps} FPS</small>}
+      <RadarDock room={room} focusSnakeId={snake.id} disabled={paused || over} />
+      {paused && (
+        <div className="hold-screen">
+          <section className="hold-card" aria-label="暂停菜单">
+            <h2>已暂停</h2>
+            <p>{layouts[choice.variant]} · 长度 {snake.body.length} · {score} 分</p>
+            <button className="launch-go" onClick={pauseGame}>
+              <Icon name="play" /> 恢复作战 <kbd aria-hidden>{pauseKey}</kbd>
+            </button>
+            <div className="hold-actions">
+              <button onClick={startGame}><Icon name="reset" size={16} />重新部署</button>
+              <button onClick={setup}>调整配置</button>
+              <button onClick={exit}>返回大厅</button>
+            </div>
+            <div className="hold-tools">{guide}{tools}</div>
+          </section>
+        </div>
+      )}
+      {over && (
+        <SoloDebrief
+          round={round} width={width} height={height}
+          history={data.history} best={data.best} visits={data.visits}
+          longest={data.longest} lastDirection={data.lastDirection}
+          onSetup={setup} onRestart={startGame} onExit={exit}
+        />
+      )}
     </main>
   );
 };

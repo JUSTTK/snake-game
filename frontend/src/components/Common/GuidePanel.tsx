@@ -82,7 +82,7 @@ const ControlsGuide: React.FC<{ keyBindings: KeyBinding }> = ({ keyBindings }) =
   return (
     <div className="space-y-4">
       <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-        用方向键、WASD 或滑动屏幕转向。选用自定义键位后，按下方设置操作。俯视图搭配舒适模式可查看全场，透视跟随支持鼠标拖动和滚轮缩放。
+        用方向键、WASD 或滑动屏幕转向。点相机调整镜头。默认键位下按 1、2、3 切换等轴、俯视和透视跟随。俯视图搭配舒适模式可查看全场。点雷达可收起或展开。
       </p>
       <div className="space-y-2">
         {controls.map((ctrl) => (
@@ -107,7 +107,7 @@ const ControlsGuide: React.FC<{ keyBindings: KeyBinding }> = ({ keyBindings }) =
       >
         <p className="text-sm font-medium" style={{ color: 'var(--accent-primary)' }}>💡 提示</p>
         <p className="mt-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-          开局前可切换玩法和难度，点击布局名称换图。前方三格内会提示路障、边界或蛇身，注意提前转向。
+          开局前可切换玩法和难度，点击布局名称换图。前方三格内会提示路障、边界或蛇身。结算后可回放最近的路线，在「最后一拐」试走一步，练习不计分。
         </p>
       </div>
     </div>

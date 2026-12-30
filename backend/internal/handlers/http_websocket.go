@@ -34,6 +34,8 @@ type gameStatePayload struct {
 	Obstacles    []models.Point   `json:"obstacles"`
 	MapSize      models.Point     `json:"map_size"`
 	PlayerCount  int              `json:"player_count"`
+	MaxPlayers   int              `json:"max_players"`
+	CountdownMS  int              `json:"countdown_ms,omitempty"`
 	TickInterval int              `json:"tick_interval"`
 }
 
@@ -394,7 +396,7 @@ func (h *HTTPWebSocketHandler) readPump(client *clientConn, roomID, snakeID stri
 			if !client.checkStateChangeCooldown() {
 				continue
 			}
-			if h.gameService.StartGameBy(roomID, snakeID) {
+			if h.gameService.StartGameBy(roomID, snakeID, msg.Data == "COUNTDOWN") {
 				h.sendGameStateToRoom(roomID)
 			} else if room, ok := h.gameService.GetRoomSnapshot(roomID); ok &&
 				room.GetSnakeByID(snakeID) != nil && len(room.Players) < 2 {
@@ -521,6 +523,8 @@ func (h *HTTPWebSocketHandler) sendGameStateToRoom(roomID string) {
 			Obstacles:    room.Obstacles,
 			MapSize:      room.MapSize,
 			PlayerCount:  len(room.Players),
+			MaxPlayers:   h.gameService.GetMaxPlayers(),
+			CountdownMS:  room.CountdownMS,
 			TickInterval: h.gameService.GetUpdateInterval(),
 		},
 	}

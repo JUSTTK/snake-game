@@ -161,7 +161,7 @@ export const AchievementNotification: React.FC = () => {
   if (notifications.length === 0) return null;
 
   return (
-    <div className="fixed right-4 top-4 z-40 space-y-2">
+    <div className="achievement-popups pointer-events-none fixed right-4 top-4 z-40 space-y-2" role="status">
       {notifications.map((notif) => (
         <div
           key={notif.id}

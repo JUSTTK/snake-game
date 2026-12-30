@@ -18,6 +18,7 @@ type Room struct {
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`
 	GameState       GameState `json:"game_state"`
+	CountdownMS     int       `json:"countdown_ms,omitempty"`
 	Players         []*Snake  `json:"players"`
 	Foods           []*Food   `json:"foods"`
 	Obstacles       []Point   `json:"obstacles"`
@@ -197,6 +198,7 @@ func (r *Room) CheckGameOver() bool {
 		}
 	}
 	r.GameState = Finished
+	r.CountdownMS = 0
 	now := time.Now()
 	r.GameEndTime = &now
 	return true

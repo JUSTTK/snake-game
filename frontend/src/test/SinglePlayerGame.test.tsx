@@ -93,7 +93,7 @@ describe('solo game timer and input', () => {
     expect(useSettingsStore.getState().achievementState.totalFoodEaten).toBe(0);
     key(' ');
     advance(5000);
-    expect(screen.getByText('剩余 13 步')).toBeVisible();
+    expect(screen.getByLabelText('接力进度')).toHaveTextContent('剩余 13 步');
     key(' ');
     key('ArrowRight');
     advance(340);
@@ -108,13 +108,15 @@ describe('solo game timer and input', () => {
     expect(room().players[0].body[0]).toEqual({ x: 15, y: 10 });
     advance(1);
     expect(room().players[0].body[0]).toEqual({ x: 15, y: 11 });
+    key(' ');
     select('重新部署');
     expect(room().players[0].score).toBe(0);
-    expect(screen.getByText('剩余 17 步')).toBeVisible();
+    expect(screen.getByLabelText('接力进度')).toHaveTextContent('剩余 17 步');
     advance(1700);
     expect(room().game_state).toBe('PLAYING');
     advance(300);
     expect(room().game_state).toBe('FINISHED');
+    select('调整配置');
     select('困难');
     expect(screen.getByText('困难纪录').nextElementSibling).toHaveTextContent('0');
     select('经典生存');

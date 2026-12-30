@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 
 const icons = {
+  camera: 'M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm12 6a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
   solo: 'M8 6h8c3 0 4 2 5 6l1 5a2.7 2.7 0 0 1-4.6 2L14 16h-4l-3.4 3A2.7 2.7 0 0 1 2 17l1-5C4 8 5 6 8 6ZM6 11h4m-2-2v4m7-1h.1m2.5-2h.1',
   people:
     'M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M9.5 10a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7ZM16 3.5a3.5 3.5 0 0 1 0 6.5m2 3.5a5 5 0 0 1 3 4.5v2',

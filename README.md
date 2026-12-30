@@ -18,7 +18,11 @@ npm ci
 npm run dev
 ```
 
-打开[游戏大厅](http://localhost:5173/)或[直接进入单机模式](http://localhost:5173/single-player)。单机只需前端服务。第一次玩可以选「经典生存」和「标准」，切到「俯视图」与「舒适模式」，按空格开始。
+打开[游戏大厅](http://localhost:5173/)。选[快速开战](http://localhost:5173/single-player?mode=classic)进入经典生存，或选[极限挑战](http://localhost:5173/single-player?mode=relay)进入脉冲接力。两种入口都能单独选难度，单机只需前端服务。第一次玩建议选「标准」，点右上角相机切到「俯视图」和「舒适模式」，按空格开始。
+
+| 机甲基地 | 机甲工坊 |
+| --- | --- |
+| ![熔岩白机甲蛇与游戏入口](docs/images/lobby-lava.png) | ![在工坊中查看极光黑涂装的头甲](docs/images/lobby-aurora.png) |
 
 ### 再开一间联机房
 
@@ -35,7 +39,7 @@ go run ./cmd/server
 
 ## 单机玩法
 
-两种玩法的棋盘都是 **20 × 20** 格，初始蛇长为 **6 节**。没有护盾时，撞到边界、路障或自己的身体都会结束本局。开局前或结算后可以切换玩法和难度，点击布局名称即可换图。下表列出每种组合中路障占用的格数。
+两种玩法的棋盘都是 **20 × 20** 格，初始蛇长为 **6 节**。没有护盾时，撞到边界、路障或自己的身体都会结束本局。开局前可以切换玩法和难度，点击布局名称即可换图。暂停或结算后选「调整配置」可回到准备界面。下表列出每种组合中路障占用的格数。
 
 | 布局 | 标准 | 困难 | 极限 |
 | --- | ---: | ---: | ---: |
@@ -51,7 +55,7 @@ go run ./cmd/server
 
 在每段的步数用完前吃到核心，集齐 **12 个**即通关。核心的种类顺序固定，首段之后的位置会变化。薄荷绿的**脉冲环**是可选加分项。
 
-![脉冲接力首段，薄荷绿的环位于直线路线上方，右侧显示剩余步数、核心进度和穿环分值](docs/images/pulse-relay.png)
+![脉冲接力首段，薄荷绿的环位于直线路线上方，顶部显示剩余步数，环上方显示穿环分值](docs/images/pulse-relay.png)
 
 标准难度第一段有 **17 步**。从开局位置算起，多走两格就能多拿 3 分。
 
@@ -72,6 +76,14 @@ go run ./cmd/server
 - **最后一步吃到核心也算成功**。下一段会重新计算步数，并多留 0.3 秒观察目标。剩余步数降到 5 步及以下时，计数会变红。步数耗尽仍未吃到核心，或无法生成下一个可达的核心，本局结束。
 - **护盾**可抵挡一次碰撞。触发时原地停留 0.5 秒供你转向，不扣这一步。护盾无法抵消步数耗尽。
 
+### 最后一拐
+
+结算时可以打开「碰撞复盘」或「路线复盘」，拖动时间轴回看最近 32 个棋盘状态。在任一位置按方向键或点方向按钮，从选中的一格重新试走一步。试走不会改变原局、成绩或成就。「轨迹热力图」覆盖整局，格子越亮，蛇头经过的次数越多。
+
+![在最后一拐中回看撞击位置并重新选择方向](docs/images/last-turn.png)
+
+战斗评级从 C 起算。经典生存达到 10、25、50 分，或脉冲接力收集 4、7、10 个核心，依次获得 B、A、S。通关获得 SS。
+
 ### 纪录与成就
 
 浏览器会在 `localStorage` 保存玩法、地图、涂装、设置和 14 项成就的进度。经典生存的所有地图与难度共用最高分，大厅和分数成就也使用这个分数。脉冲接力按难度分别保存最高分，同难度的三张图共用纪录。
@@ -84,9 +96,11 @@ go run ./cmd/server
 | 单机开始、暂停、继续、再来一局 | `Space` |
 | 单机打开设置或关闭当前面板 | `Esc` |
 | 联机暂停、继续 | `Space`，开局和重开使用房间按钮 |
+| 切换等轴、俯视和透视跟随 | 右上角相机菜单，默认键位下也可按 `1`、`2`、`3` |
+| 收起或展开雷达 | 点击雷达或雷达图标。单机俯视图配合舒适模式显示完整棋盘时，雷达自动隐藏 |
 | 调整透视跟随镜头 | 鼠标拖动环绕，滚轮缩放 |
 
-单机可以提前输入两次连续转弯，蛇会逐格执行，直接掉头的输入会被忽略。切换标签页、窗口失焦或打开面板时，单机自动暂停，回来后需手动继续。
+单机可以提前输入两次连续转弯，蛇会逐格执行，直接掉头的输入会被忽略。切换标签页、窗口失焦、查看设置或成就时，单机自动暂停，回来后需手动继续。
 
 | 近距离预警 | 多人对战 |
 | --- | --- |
@@ -94,14 +108,15 @@ go run ./cmd/server
 
 - **看全场**时用「俯视图」搭配「舒适模式」。想看清蛇头附近的通道，可以选「等轴视角」或「透视跟随」，再切到「紧跟模式」。单机核心离开画面时，屏幕边缘的箭头会指向它。
 - **认路障**时看装甲顶部的紫粉色 X 和侧面的青色灯窗。灯光沿墙依次亮起，低视角下装甲会压低，碰撞范围仍是每块一格。前方三格内最近的路障会在场地和战术雷达上同步变红。单机还会提示边界和自身蛇身。
-- **换涂装**可在大厅预览[熔岩白](docs/images/lobby-lava.png)、[极光黑](docs/images/lobby-aurora.png)和星云紫。涂装用于单机，联机颜色由服务器分配。
+- **换涂装**可在大厅用左右箭头直接切换熔岩白、极光黑和星云紫。进入「机甲工坊」可先预览细节，再点「装备涂装」保存。涂装用于单机，联机颜色由服务器分配。
 
 ## 多人对战
 
 1. 所有玩家打开[多人模式](http://localhost:5173/multiplayer)，填写相同的「房间 ID」、各自不同的「玩家 ID」和非空昵称，点击「接入全息战场」。首位玩家加入时会自动建房。
-2. 至少 2 人到齐后，点击「开始对局」。默认上限为 4 人。对局开始后，包括暂停期间，新玩家都不能中途加入。
+2. 至少 2 人到齐后，点击「开始对局」。服务器同步倒数 3 秒，期间可提前输入转向，倒数结束后蛇才会移动。默认上限为 4 人。对局开始后，包括暂停期间，新玩家都不能中途加入。
 3. 躲开边界、路障和所有蛇身。两蛇迎头撞上同一格或互换头部位置时，双方都会受到致命碰撞，护盾可抵挡一次。**最后存活的玩家获胜**，无人存活则平局。
-4. 结算后点击「再来一局」，房间会轮换布局并回到等待状态。待玩家就绪，再点击「开始对局」。
+4. 蛇头处的光环标记当前视角跟随的玩家。点击存活人数可收起排行榜。被淘汰后可以点击左下角切换观战玩家。
+5. 结算后点击「再来一局」，房间会轮换布局并回到等待状态。待玩家就绪，再点击「开始对局」。
 
 默认棋盘为 **20 × 15**，三套对称布局各有 **28 格**路障。Go 服务端默认每 150 毫秒推进一次对局，统一判定碰撞、刷新核心并广播状态。前端按服务器给出的时间间隔插值显示移动。
 
@@ -146,7 +161,7 @@ docker compose up -d --build
 | `SERVER_PORT` | `8081` | Go 服务监听端口 |
 | `GAME_UPDATE_INTERVAL` | `150` | 每轮更新间隔，单位为毫秒 |
 | `MAP_WIDTH` / `MAP_HEIGHT` | `20` / `15` | 棋盘宽度与高度，单位为格 |
-| `MAX_PLAYERS_PER_ROOM` | `4` | 每房间人数上限，当前前端人数栏固定显示 `/4` |
+| `MAX_PLAYERS_PER_ROOM` | `4` | 每房间人数上限，等待界面从服务器读取 |
 | `MAX_ROOMS` | `500` | 房间总数上限 |
 | `MAX_CONNECTIONS` | `1000` | 总连接数上限 |
 | `MAX_CONNS_PER_IP` | `20` | 单个 IP 的连接数上限 |
@@ -182,7 +197,7 @@ ws://localhost:8081/ws?room_id=neon&player_id=p1&player_name=Nova
 
 `room_id` 与 `player_id` 各限 64 个字符，`player_name` 限 32 个字符。前端会自动附加可选的 `session_token`（最多 128 字节），同一次连接的自动重试会复用它。已成功入房的连接异常断开后，前端最多尝试重连 5 次。
 
-每条消息是一个 JSON 对象。例如，向上转弯发送 `{"type":"MOVE","data":"UP"}`，开始对局发送 `{"type":"START_GAME"}`。
+每条消息是一个 JSON 对象。例如，向上转弯发送 `{"type":"MOVE","data":"UP"}`，游戏客户端发送 `{"type":"START_GAME","data":"COUNTDOWN"}` 以启用倒计时。旧客户端仍可发送 `{"type":"START_GAME"}` 直接开始。
 
 | 方向 | `type` | `data` 或行为 |
 | --- | --- | --- |
@@ -192,7 +207,7 @@ ws://localhost:8081/ws?room_id=neon&player_id=p1&player_name=Nova
 | 服务端 → 客户端 | `GAME_STATE` | 房间、玩家、核心、路障、地图大小和更新间隔 |
 | 服务端 → 客户端 | `PONG`、`ERROR` | `"pong"` 或错误原因 |
 
-`GAME_STATE.data` 中的 `obstacles` 为路障坐标列表，`tick_interval` 为毫秒数，玩家撞上路障时可带有 `obstacle_hit` 坐标。单条入站消息上限为 4 KiB，每个连接每秒最多 25 条消息，其中 `MOVE` 最多 10 条。开始、暂停、继续和重置共用 1 秒冷却时间。
+`GAME_STATE.data` 的 `max_players` 为房间人数上限，`countdown_ms` 表示剩余倒计时毫秒数，倒计时结束后省略。`obstacles` 为路障坐标列表，`tick_interval` 为毫秒数，玩家撞上路障时可带有 `obstacle_hit` 坐标。单条入站消息上限为 4 KiB，每个连接每秒最多 25 条消息，其中 `MOVE` 最多 10 条。开始、暂停、继续和重置共用 1 秒冷却时间。
 
 ## 开发与测试
 
@@ -205,6 +220,7 @@ ws://localhost:8081/ws?room_id=neon&player_id=p1&player_name=Nova
 | 大厅、路由、单机界面 | [App.tsx](frontend/src/App.tsx) · [SinglePlayerGame.tsx](frontend/src/components/SinglePlayerGame.tsx) |
 | 移动与碰撞、接力寻路、地图布局 | [singlePlayer.ts](frontend/src/utils/singlePlayer.ts) · [relay.ts](frontend/src/utils/relay.ts) · [obstacles.ts](frontend/src/utils/obstacles.ts) |
 | 路障造型、灯光和预警 | [barrierGeometry.ts](frontend/src/components/Game/barrierGeometry.ts) · [ArenaBarriers.tsx](frontend/src/components/Game/ArenaBarriers.tsx) · [barriers.ts](frontend/src/utils/barriers.ts) |
+| 场景标记、复盘与联机界面 | [WorldLabels.tsx](frontend/src/components/Game/WorldLabels.tsx) · [SoloDebrief.tsx](frontend/src/components/Game/SoloDebrief.tsx) · [GameUI.tsx](frontend/src/components/Game/GameUI.tsx) |
 | 雷达、脉冲环和屏外指引 | [TacticalRadar.tsx](frontend/src/components/Game/TacticalRadar.tsx) · [PulseRing.tsx](frontend/src/components/Game/PulseRing.tsx) · [CoreBearing.tsx](frontend/src/components/Game/CoreBearing.tsx) |
 | 机甲蛇、相机和声音 | [Viper.tsx](frontend/src/components/Game/Viper.tsx) · [CameraController.tsx](frontend/src/components/Game/CameraController.tsx) · [soundManager.ts](frontend/src/services/soundManager.ts) |
 | 联机客户端、服务入口与消息处理 | [api.ts](frontend/src/services/api.ts) · [main.go](backend/cmd/server/main.go) · [http_websocket.go](backend/internal/handlers/http_websocket.go) |

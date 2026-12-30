@@ -25,6 +25,7 @@ interface CameraControllerProps {
   cameraMode: CameraMode;
   focusPoint: [number, number, number];
   visibleSpan: number;
+  preparing?: boolean;
   allowOrbitControls?: boolean;
 }
 
@@ -36,6 +37,7 @@ export const CameraController: React.FC<CameraControllerProps> = ({
   cameraMode,
   focusPoint,
   visibleSpan,
+  preparing = false,
   allowOrbitControls,
 }) => {
   const controls = useRef<React.ElementRef<typeof OrbitControls>>(null);
@@ -64,16 +66,22 @@ export const CameraController: React.FC<CameraControllerProps> = ({
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
-    // Reserve the two overlay strips so neither the start button nor an
-    // obstacle warning can cover the outer lanes in full-board mode.
-    const toolbar = Math.min(0.22, 68 / size.height);
-    const footer = Math.min(0.18, 61 / size.height);
+    // Keep the launch panel clear of the board, including phone landscape.
+    const sidePanel = preparing && size.height <= 480 && aspect > 1;
+    const toolbar = Math.min(0.22, (size.width < 600 ? 74 : 110) / size.height);
+    const footer = Math.min(0.43, (preparing && !sidePanel ? (size.height <= 630 ? 200 : 278) : 64) / size.height);
+    const shift = sidePanel ? Math.min(0.45, 334 / size.width) : 0;
     const span = map
-      ? cellSize * Math.max((height + 1.6) / (1 - toolbar - footer), (width + 1.6) / aspect)
+      ? cellSize * Math.max((height + 1.6) / (1 - toolbar - footer), (width + 1.6) / (aspect * (1 - shift)))
       : visibleSpan / Math.min(1, Math.max(0.5, aspect * 0.93));
     const distance = span / (2 * Math.tan(THREE.MathUtils.degToRad(fov * 0.5)));
-    if (map) desired.set(width * cellSize * 0.5, 0, height * cellSize * 0.5 - span * (toolbar - footer) * 0.5);
-    else desired.fromArray(focusPoint);
+    if (map) {
+      desired.set((width * cellSize - span * aspect * shift) / 2, 0, (height * cellSize - span * (toolbar - footer)) / 2);
+    } else {
+      desired.fromArray(focusPoint);
+      if (sidePanel) desired.x -= span * aspect * shift / 2;
+      if (preparing && !sidePanel && size.height < 740) desired.z += span * 0.12;
+    }
     start.copy(look);
     look.lerp(desired, alpha);
     if (viewMode === 'top') {

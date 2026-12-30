@@ -51,6 +51,8 @@ export interface Room {
   obstacles?: Point[];
   map_size: Point;
   tick_interval?: number;
+  countdown_ms?: number;
+  max_players?: number;
   created_at: string;
   updated_at: string;
 }

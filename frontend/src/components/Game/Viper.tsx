@@ -192,6 +192,7 @@ interface BodyProps extends Finish {
   detailed?: boolean;
   floor?: boolean;
   active?: boolean;
+  streak?: number;
 }
 
 // Instanced draws for all the plates, trim, LEDs and optional contact shadows.
@@ -205,6 +206,7 @@ export const ViperBody = React.memo(function ViperBody({
   detailed = false,
   floor,
   active = true,
+  streak = 0,
 }: BodyProps) {
   const parts = useGeometry(
     useMemo(() => makeVertebra(paint, '#ffffff', detailed), [paint, detailed])
@@ -229,6 +231,7 @@ export const ViperBody = React.memo(function ViperBody({
       pose: new THREE.Object3D(),
       base: new THREE.Object3D(),
       tint: new THREE.Color(),
+      mint: new THREE.Color('#54ffda'),
     }),
     []
   );
@@ -271,6 +274,10 @@ export const ViperBody = React.memo(function ViperBody({
         shell.current.setColorAt(i - 1, tint);
       }
       tint.setScalar(1 + 0.75 * Math.sin(t * 4 - i * 0.5));
+      if (streak) {
+        const wave = (0.5 + 0.5 * Math.cos(t * 8 - i * 0.75)) ** 3;
+        tint.lerp(scratch.mint, wave * Math.min(1, 0.4 + streak * 0.2));
+      }
       leds.current.setColorAt(i - 1, tint);
     }
     shell.current.instanceMatrix.needsUpdate = true;
@@ -289,7 +296,7 @@ export const ViperBody = React.memo(function ViperBody({
         <meshStandardMaterial color={accent} roughness={0.29} metalness={0.46} />
       </instancedMesh>
       <instancedMesh ref={leds} args={[parts.leds, undefined, capacity]} frustumCulled={false}>
-        <meshBasicMaterial color={accent} toneMapped={false} />
+        <meshBasicMaterial color={streak ? '#ffffff' : accent} toneMapped={false} />
       </instancedMesh>
       {floor && (
         <instancedMesh

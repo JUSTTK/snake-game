@@ -5,11 +5,14 @@ import { useFrame } from '@react-three/fiber';
 interface ThreeJSFloorProps {
   width: number;
   height: number;
+  streak?: number;
   cellSize: number;
 }
 
 const deck = /* glsl */ `
   uniform vec2 grid;
+  uniform float combo;
+  uniform float phase;
   varying vec2 vUv;
   void main(){
     vec2 cells=vUv*grid;
@@ -34,6 +37,10 @@ const deck = /* glsl */ `
     base+=vec3(.51,.19,.033)*(1.-smoothstep(.018,.046,edge));
     float stripe=step(.5,fract((cells.x+cells.y)*1.8));
     base+=vec3(.34,.14,.018)*stripe*step(.085,edge)*step(edge,.17);
+    if (combo > 0.) {
+      float band = pow(.5+.5*cos(length(cells-grid*.5)*2.-phase*4.), 5.);
+      base += vec3(.01,.45,.34)*combo*band*(.2*joint+exp(-edge*3.));
+    }
     gl_FragColor=vec4(base,1.);
   }
 `;
@@ -58,14 +65,16 @@ const vertex = /* glsl */ `
   }
 `;
 
-export const ThreeJSFloor: React.FC<ThreeJSFloorProps> = ({ width, height, cellSize }) => {
+export const ThreeJSFloor: React.FC<ThreeJSFloorProps> = ({ width, height, cellSize, streak = 0 }) => {
   const uniforms = useMemo(
-    () => ({ grid: { value: new THREE.Vector2(width, height) } }),
+    () => ({ grid: { value: new THREE.Vector2(width, height) }, combo: { value: 0 }, phase: { value: 0 } }),
     [width, height]
   );
   const time = useRef({ time: { value: 0 } });
   useFrame(({ clock }) => {
     time.current.time.value = clock.elapsedTime;
+    uniforms.phase.value = clock.elapsedTime;
+    uniforms.combo.value = Math.min(1, streak / 3);
   });
   return (
     <group scale={cellSize}>

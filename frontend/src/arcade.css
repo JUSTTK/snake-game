@@ -10,14 +10,32 @@
 }
 .garage {
   position: relative;
-  min-height: 640px;
-  height: 100svh;
+  min-height: max(554px, 100svh);
   isolation: isolate;
   overflow: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
-  padding: clamp(24px, 4.6vh, 58px) 5.1vw;
-  background: radial-gradient(ellipse at 72% 48%, #28292e 0, #13151a 38%, #090a0d 76%);
+  padding: clamp(20px, 4vh, 54px) 5.1vw;
+  background: #090c13;
+}
+.garage-city {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  z-index: -2;
+  inset: 0;
+  color: var(--hot);
+  opacity: .84;
+  transition: color .45s;
+}
+.garage .service-arm {
+  transform-origin: -31px -154px;
+  animation: bay-arm 12s ease-in-out infinite;
+}
+@keyframes bay-arm {
+  0%, 100% { transform: rotate(0); }
+  36%, 67% { transform: rotate(11deg); }
 }
 .garage::before,
 .garage::after {
@@ -28,30 +46,18 @@
   z-index: -1;
 }
 .garage::before {
-  background: radial-gradient(
-    ellipse 48% 63% at 76% 49%,
-    color-mix(in srgb, var(--hot) 25%, transparent),
-    transparent 79%
-  );
+  background:
+    linear-gradient(90deg, #080b11 2%, #080b11fb 23%, #080b11df 36%, #090c1433 58%, #0a101800),
+    radial-gradient(ellipse 36% 65% at 71% 48%, color-mix(in srgb, var(--hot) 34%, #10151d) 0, transparent 87%),
+    linear-gradient(#060810b3, transparent 35%, transparent 66%, #090c13 95%);
 }
 .garage::after {
   background: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23n)' opacity='.26' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
   opacity: 0.22;
 }
-.horizon {
-  position: absolute;
-  inset: 55% -30% -45%;
-  transform: perspective(20vh) rotateX(64deg);
-  background-image:
-    linear-gradient(#ffffff1a 1px, transparent 1px),
-    linear-gradient(90deg, #ffffff1a 1px, transparent 1px);
-  background-size: 5.4vw 5.4vw;
-  mask-image: radial-gradient(ellipse 45% 44% at 65% 48%, #000, transparent);
-  z-index: -1;
-}
 .stage {
   position: absolute;
-  width: min(67vw, 110vh);
+  width: min(66vw, 102svh);
   aspect-ratio: 1;
   left: 71%;
   top: 48%;
@@ -67,7 +73,7 @@
 .aureole {
   position: absolute;
   inset: 11.5%;
-  border: 1px solid color-mix(in srgb, var(--hot) 36%, transparent);
+  border: 1px solid color-mix(in srgb, var(--hot) 57%, transparent);
   border-radius: 50%;
   mask-image: linear-gradient(175deg, #000 30%, #0009 60%, transparent 88%);
   background: radial-gradient(
@@ -88,6 +94,10 @@
   background: repeating-conic-gradient(var(--hot) 0deg 0.18deg, transparent 0.24deg 2.5deg);
   mask-image: radial-gradient(closest-side, transparent 97%, #000 97.25%);
   opacity: 0.68;
+  animation: rotor 96s linear infinite;
+}
+@keyframes rotor {
+  to { transform: rotate(1turn); }
 }
 .aureole::after {
   inset: 8%;
@@ -97,12 +107,52 @@
     inset 0 0 30px color-mix(in srgb, var(--hot) 47%, transparent);
 }
 .aureole span {
-  inset: 16%;
-  border: 1px solid #ffffff22;
+  inset: -3%;
+  background: repeating-conic-gradient(#748192ad 0deg 1deg, #111723 1deg 9deg, var(--hot) 9deg 12deg, transparent 12deg 50deg);
+  mask-image: radial-gradient(closest-side, transparent 93%, #000 94%);
+}
+.garage .launchpad {
+  position: absolute;
+  left: 8%;
+  width: 84%;
+  height: 21%;
+  bottom: 7.5%;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, #080c15 50%, #172333 78%, #080d16 86%, var(--hot) 88%, #17202a 89%, transparent 90%),
+    repeating-conic-gradient(#343e4d 0deg 4deg, #0c121e 4deg 6deg);
+  box-shadow: 0 2px #4b5363, 0 8px #060913, 0 11px color-mix(in srgb, var(--hot) 72%, #111924),
+              0 14px 28px color-mix(in srgb, var(--hot) 35%, transparent);
+  mask-image: linear-gradient(#000 45%, #0009);
+}
+.garage .paint-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mask-image: radial-gradient(closest-side, black 45%, transparent 91%);
+  background: linear-gradient(transparent 44%, color-mix(in srgb, var(--hot) 42%, transparent) 49.8%, #fff 50%, transparent 50.4%) center / 100% 200% no-repeat;
+  animation: apply-paint .72s ease-out both;
+}
+@keyframes apply-paint {
+  from {background-position-y: 100%}
+  to {background-position-y: 0%}
 }
 .model {
   position: absolute;
   inset: 0;
+}
+.garage [data-close-up="true"] .model {
+  mask-image: radial-gradient(closest-side, #000 68%, transparent 89%);
+}
+.garage [data-close-up="true"] .launchpad {
+  opacity: .25;
+}
+.garage[aria-busy="true"] {
+  pointer-events: none;
+}
+.garage[aria-busy="true"] :is(.garage-top, .garage-foot, .menu) {
+  opacity: 0;
+  transition: opacity .18s;
 }
 .model-loading,
 .loading-screen {
@@ -140,6 +190,11 @@
 .garage-top,
 .garage-foot {
   justify-content: space-between;
+}
+.garage-foot {
+  display: grid;
+  grid-template-columns: 42fr 48fr;
+  min-height: 48px;
 }
 .brand {
   gap: 18px;
@@ -179,8 +234,9 @@
   border-color: #ffffff6b;
 }
 .menu {
-  width: min(34vw, 56vh, 610px);
-  margin-left: 4vw;
+  width: min(34vw, 56svh, 610px);
+  min-width: 290px;
+  margin-left: 3.3vw;
   align-self: center;
 }
 .wordmark {
@@ -196,12 +252,12 @@
   font-weight: 600;
   letter-spacing: 0.23em;
   color: #d8d9db;
-  margin: 2.9vh 0 6vh 0.5vw;
+  margin: 2vh 0 clamp(24px, 4.4vh, 55px) 0.4vw;
 }
 .modes {
   display: grid;
-  gap: 15px;
-  width: 89%;
+  gap: clamp(8px, 1.4vh, 16px);
+  width: min(95%, 480px);
 }
 .mode {
   border: 1px solid #ffffff35;
@@ -240,6 +296,26 @@
   border-color: var(--hot);
   filter: brightness(1.12);
 }
+.garage .mode {
+  height: clamp(54px, 7.6svh, 84px);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  border-radius: 3px;
+}
+.garage .mode small {
+  font: 500 clamp(12px, .95vw, 16px) / 1 'Microsoft YaHei', sans-serif;
+  letter-spacing: .05em;
+  opacity: .84;
+}
+.garage .mode:not(.primary) {
+  background: linear-gradient(105deg,#1c2531,#101622ed);
+}
+.garage .relay-entry svg:first-child {color:#49edc5}
+.garage .online-entry svg:first-child {color:#70cfff}
+.garage:has(.relay-entry:is(:hover, :focus-visible)) .aureole,
+.garage:has(.relay-entry:is(:hover, :focus-visible)) .launchpad { --hot: #49edc5; }
+.garage:has(.online-entry:is(:hover, :focus-visible)) .aureole,
+.garage:has(.online-entry:is(:hover, :focus-visible)) .launchpad,
+.garage[data-view="login"] .aureole { --hot: #70cfff; }
 .record,
 .finish-name {
   font-size: 13px;
@@ -257,55 +333,108 @@
   color: #f8f8fc;
   font-size: 15px;
 }
-.swatches {
-  gap: 22px;
-  margin-right: calc(24vw - 111px);
+.garage .swatches,.garage .inspect {
+  gap: 16px;
+  justify-self: center;
 }
-.swatches button {
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
-  background: #121317b3;
+.garage .swatches .icon-button {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  background: #101620;
 }
 .swatches svg {
   width: 16px;
 }
-.finish-name b {
-  margin-left: 6px;
+.garage .finish-name,
+.garage .inspect {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 12px;
+  border: 1px solid #424957;
+  border-radius: 6px;
+  padding: 0 17px;
+  color: #eee;
+  background: #121924;
+}
+.garage .finish-name:hover, .garage .inspect:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--hot);
+}
+.garage .finish-name b {
+  color: var(--hot);
 }
 .swatch-line {
   display: flex;
-  gap: 5px;
-  margin-top: 8px;
+  gap: 3px;
 }
 .swatch-line span {
-  flex: 1;
-  height: 3px;
+  width: 5px;
+  height: 17px;
   background: #fff3;
   transform: skewX(-30deg);
 }
 .swatch-line .on {
   background: var(--hot);
 }
+.workshop,
 .login {
   width: min(100%, 420px);
   display: grid;
   gap: 14px;
 }
+.garage-back,
 .login a {
+  display: flex;
+  align-items: center;
   color: #bbb;
   gap: 8px;
   font-size: 14px;
   width: fit-content;
 }
+.workshop h1,
 .login h1 {
   font-size: clamp(24px, 2.5vw, 40px);
   font-weight: 800;
 }
+.workshop p,
 .login p {
   color: #afb3ba;
   font-size: 14px;
   margin-top: -8px;
+}
+.garage .paints {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0;
+}
+.garage .paints button {
+  display: flex;
+  align-items: center;
+  padding: 10px 18px;
+  min-height: 60px;
+  gap: 18px;
+  color: #edf0f6;
+  background: #101722;
+  font-size: 17px;
+  font-weight: 600;
+  border: 1px solid #354456;
+  border-radius: 6px;
+}
+.garage .paints button[aria-pressed="true"] {
+  border-color: var(--glow);
+  background: color-mix(in srgb, var(--glow) 12%, #0f1622);
+}
+.garage .paints span {
+  width: 60px;
+  height: 32px;
+  background: linear-gradient(125deg, #fff5, var(--paint) 55%, #161e27 56% 65%, var(--glow) 66% 76%, #191d29 77%), var(--paint);
+  clip-path: polygon(18% 0,100% 0,82% 100%,0 100%);
+}
+.garage .paints small {
+  margin-left: auto;
+  color: #d1dae6;
+  font-size: 13px;
 }
 .login label {
   font-size: 14px;
@@ -343,11 +472,22 @@
     gap: 11px;
   }
 }
-@media (max-width: 760px), (max-aspect-ratio: 4/5) {
+@media (max-width: 760px) and (min-height: 501px), (max-width: 619px), (max-aspect-ratio: 4/5) {
   .garage {
-    min-height: 700px;
-    padding: 20px 6vw;
-    grid-template-rows: auto 1fr auto;
+    --side: clamp(12px, 5vw, 32px);
+    min-height: max(650px, 100svh);
+    padding: 14px var(--side) max(14px, env(safe-area-inset-bottom));
+    grid-template-rows: auto minmax(212px, 1fr) auto auto;
+  }
+  .garage-city {
+    width: 185%;
+    left: -74%;
+    height: 63%;
+  }
+  .garage::before {
+    background:
+      radial-gradient(ellipse 55% 30% at 50% 28%, color-mix(in srgb, var(--hot) 35%, transparent), transparent),
+      linear-gradient(#060a14d4, #060a1433 22%, #080b11 56%);
   }
   .icon-button {
     height: 38px;
@@ -364,76 +504,155 @@
     width: 35px;
   }
   .stage {
-    width: min(101vw, 55svh);
-    left: 51%;
-    top: 32%;
+    container-type: size;
+    position: relative;
+    grid-row: 2;
+    grid-column: 1;
+    width: 100%;
+    align-self: center;
+    justify-self: center;
+    left: auto;
+    top: auto;
+    height: 100%;
+    aspect-ratio: auto;
+    transform: none;
+  }
+  .garage .model,.garage .paint-scan {
+    width: min(112cqw,124cqh);
+    aspect-ratio: 1;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+  }
+  .garage .launchpad {
+    width: min(96cqw,102cqh);
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(49% - min(46cqw,49cqh));
+    height: min(22cqw,22cqh);
+  }
+  .garage .aureole {
+    height: min(96cqw,96cqh);
+    aspect-ratio: 1;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%,-50%);
+  }
+  .garage-top {
+    grid-row: 1;
   }
   .menu {
+    grid-row: 3;
     width: min(100%, 430px);
+    min-width: 0;
     margin: 0 auto;
     align-self: end;
   }
   .wordmark {
-    width: min(62vw, 30svh);
+    width: min(55vw, 25svh);
     margin: 0 auto;
   }
   .tagline {
     text-align: center;
-    margin: 14px auto 22px;
+    margin: 10px auto 16px;
     font-size: 12px;
   }
   .modes {
-    gap: 10px;
+    gap: 8px;
     width: 100%;
   }
-  .mode {
-    height: 54px;
+  .garage .mode {
+    height: clamp(46px,6.2svh,56px);
     gap: 12px;
   }
   .garage-foot {
-    margin-top: 16px;
+    display: flex;
+    margin-top: 12px;
+    grid-row: 4;
     justify-content: center;
   }
-  .swatches {
+  .garage .swatches {
     margin: 0;
-    gap: 18px;
+    gap: 10px;
+  }
+  .garage .finish-name {
+    gap: 8px;
+    padding-inline: 11px;
+    white-space: nowrap;
   }
   .record {
     display: none;
   }
-  .garage:has(.login) .stage {
-    opacity: 0.19;
-    top: 30%;
+  .garage[data-view="login"] {
+    grid-template-rows: auto 1fr;
   }
-  .garage:has(.login) .menu {
+  .garage[data-view="login"] .stage {
+    display: none;
+  }
+  .garage[data-view="login"] .garage-foot {
+    display: none;
+  }
+  .garage[data-view="login"] .menu {
+    grid-row: 2;
     align-self: center;
   }
+  .garage .paints {margin: 4px 0; gap: 6px;}
+  .garage .paints button {min-height: 48px; padding: 6px 14px;}
+  .garage .workshop {gap: 10px; margin: auto;}
   .login {
     margin: auto;
   }
 }
 @media (max-width: 760px) and (max-height: 740px) {
   .stage {
-    width: min(86vw, 47svh);
-    top: 30%;
+    width: min(86vw, 49svh);
   }
   .wordmark {
-    width: 195px;
+    width: 168px;
   }
   .tagline {
     margin: 10px auto 15px;
   }
+}
+@media (min-width: 620px) and (max-height: 500px) {
+  .garage {
+    min-height: max(352px, 100svh);
+    padding: 8px 3vw;
+  }
+  .garage .garage-top .icon-button {
+    height: 38px;
+    min-width: 38px;
+  }
+  .garage .brand svg {width: 30px; height: 30px;}
+  .garage .menu {width: 40vw; min-width: 240px; margin-left: 1vw;}
+  .garage .wordmark {width: min(25vw, 44svh);}
+  .garage .tagline {font-size: 11px; margin: 1svh 0 2svh;}
+  .garage .mode {height: 44px; font-size: 15px; padding-inline: 14px; gap: 10px;}
+  .garage .modes {width: 100%; gap: 6px;}
+  .garage .stage {width: min(58vw, 87svh); left: 72%; top: 47%;}
+  .garage .record {gap: 6px; font-size: 11px;}
+  .garage .record strong {font-size: 12px;}
+  .garage .record i {margin: 0 2px;}
+  .garage .swatches {gap: 8px;}
+  .garage .finish-name {gap: 8px; padding-inline: 10px;}
+  .garage .workshop,.garage .paints,.garage .login {gap: 6px;}
+  .garage .workshop h1, .garage .login h1 {font-size: 20px;}
+  .garage .workshop p,.garage .login p {font-size: 12px; margin-top: 0;}
+  .garage .paints {margin: 0;}
+  .garage .paints button {min-height: 38px; padding: 4px 8px; font-size: 15px;}
+  .garage .paints span {height: 26px; width: 52px;}
+  .garage .login label {font-size: 12px; display: flex; align-items: center; justify-content: space-between;}
+  .garage .login input {width: 72%; padding: 6px 9px; margin: 0;}
 }
 @media (min-width: 761px) and (max-width: 1060px) and (min-aspect-ratio: 4/5) {
   .stage {
     width: min(62vw, 100vh);
     left: 72%;
   }
-  .modes {
-    width: 88%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .garage .service-arm, .garage .aureole::before, .garage .paint-scan {
+    animation: none;
   }
-  .mode small {
-    font-size: 9px;
-    letter-spacing: 0.04em;
+  .garage .paint-scan {
+    display: none;
   }
 }

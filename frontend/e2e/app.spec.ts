@@ -19,7 +19,7 @@ test.describe('Snake game e2e', () => {
     await page.keyboard.press('ArrowUp');
     await page.clock.runFor(170);
     await expect(ring).toHaveCount(0);
-    await expect(page.locator('.relay-details')).toContainText('1 连击 +3');
+    await expect(page.locator('.pickup-notice')).toContainText('穿环 +3 · 1 连击');
     await page.keyboard.press('Space');
     await page.clock.runFor(800);
     await expect(page.locator('.relay-count')).toContainText('剩余 13 步');
@@ -66,7 +66,12 @@ test.describe('Snake game e2e', () => {
     await page.clock.runFor(150);
     await expect(page.locator('.result')).toContainText('撞上障碍');
     await expect(alertCell).toBeVisible();
-    await page.keyboard.press('Space');
+    await page.getByRole('button', { name: '碰撞复盘' }).click();
+    await page.getByRole('button', { name: '向右' }).click();
+    await page.getByRole('button', { name: '返回结算' }).click();
+    await page.getByRole('button', { name: '轨迹热力图' }).click();
+    await page.getByRole('button', { name: '返回结算' }).click();
+    await page.getByRole('button', { name: '再来一局' }).click();
     await expect(page.locator('.result')).toHaveCount(0);
     await expect(page.locator('.barrier-alert')).toHaveCount(0);
     await expect(alertCell).toHaveCount(0);
@@ -87,6 +92,7 @@ test.describe('Snake game e2e', () => {
     await page.getByRole('button', { name: /单机模式/ }).click();
     const canvas = page.locator('canvas');
     await expect(canvas).toBeVisible();
+    await page.getByRole('button', { name: '游戏视角' }).click();
     for (const name of ['俯视图', '透视跟随', '等轴视角', '紧跟模式', '舒适模式']) {
       const toggle = page.getByRole('button', { name });
       await toggle.click();
@@ -104,7 +110,7 @@ test.describe('Snake game e2e', () => {
 
     await page.getByRole('button', { name: /单机模式/ }).click();
 
-    await expect(page).toHaveURL(/\/single-player$/);
+    await expect(page).toHaveURL(/\/single-player\?mode=classic$/);
     await expect(page.getByRole('heading', { name: 'NEON SNAKE 3D' })).toBeVisible();
     await expect(page.locator('canvas').first()).toBeVisible();
   });
@@ -112,20 +118,21 @@ test.describe('Snake game e2e', () => {
   test('starts, pauses, and restarts a single-player game', async ({ page }) => {
     await page.goto('/single-player');
 
-    await expect(page.getByText('待机就绪', { exact: true })).toBeVisible();
-    await expect(page.getByText('当前分数', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('作战准备')).toBeVisible();
+    await expect(page.getByText('历史最高', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: '启动引擎 · 开始游戏' }).click();
-    await expect(page.getByText('作战中', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '暂停作战' })).toBeVisible();
 
     await page.keyboard.press('Space');
     await expect(page.getByText('已暂停', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: '恢复作战' }).click();
-    await expect(page.getByText('作战中', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '暂停作战' })).toBeVisible();
 
+    await page.keyboard.press('Space');
     await page.getByRole('button', { name: '重新部署' }).click();
-    await expect(page.getByText('作战中', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '暂停作战' })).toBeVisible();
   });
 
   test('opens settings and changes a visible setting', async ({ page }) => {
@@ -138,6 +145,23 @@ test.describe('Snake game e2e', () => {
     await page.getByRole('button', { name: 'WASD' }).click();
 
     await expect(page.getByRole('button', { name: 'WASD' })).toHaveCSS('color', 'rgb(0, 245, 160)');
+  });
+
+  test('keeps the guide, collapsible radar and camera shortcuts usable on a compact screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/single-player?mode=relay');
+    await expect(page.getByRole('button', { name: '脉冲接力' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: '收起雷达' }).click();
+    await page.getByRole('button', { name: '展开雷达' }).click();
+    await page.getByRole('button', { name: '操作指南' }).click();
+    await expect(page.getByRole('heading', { name: '操作指南' })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('2');
+    await expect(page.locator('.viewport')).toHaveAttribute('data-overview', 'true');
+    await page.keyboard.press('1');
+    await expect(page.getByRole('button', { name: '收起雷达' })).toBeVisible();
+    await expect(page.locator('canvas')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '开始接力' })).toBeInViewport();
   });
 
   test('validates multiplayer lobby form before connecting', async ({ page }) => {

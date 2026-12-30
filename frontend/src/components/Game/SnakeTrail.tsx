@@ -18,8 +18,10 @@ interface TrailNode {
 const trailVertex = `
   attribute float aOpacity;
   varying float vOpacity;
+  varying vec2 vUv;
   void main() {
     vOpacity = aOpacity;
+    vUv = uv;
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
@@ -27,9 +29,11 @@ const trailVertex = `
 const trailFragment = `
   uniform vec3 tint;
   varying float vOpacity;
+  varying vec2 vUv;
   void main() {
     if (vOpacity <= 0.001) discard;
-    gl_FragColor = vec4(tint, vOpacity);
+    float glow = 1. - smoothstep(.02, .5, distance(vUv, vec2(.5)));
+    gl_FragColor = vec4(tint, vOpacity * glow);
   }
 `;
 

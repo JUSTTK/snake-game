@@ -14,10 +14,13 @@ import { ThreeJSFood } from './ThreeJSFood';
 import { ThreeJSSnake } from './ThreeJSSnake';
 import { ParticleEffect, type ParticleEffectProps } from './ParticleEffect';
 import { PulseRing } from './PulseRing';
+import { WorldLabels, type WorldLabelsProps } from './WorldLabels';
 import { SnakeTrail } from './SnakeTrail';
 
 export type CameraTargetMode = 'follow' | 'overview';
-interface ThreeJSGameBoardProps {
+interface ThreeJSGameBoardProps extends Pick<WorldLabelsProps, 'bonus' | 'warningCell' | 'warning'> {
+  streak?: number;
+  shieldSaved?: boolean;
   room: Room;
   cellSize?: number;
   viewMode?: ViewMode;
@@ -159,6 +162,7 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
   focusSnakeId,
   cameraTargetMode = 'follow',
   isPreview = false,
+  warning, warningCell, bonus, streak = 0, shieldSaved,
 }) => {
   const { x: width, y: height } = room.map_size;
   const quality = useSettingsStore((s) => s.graphicsQuality);
@@ -202,15 +206,18 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
       camera={{ fov: 34, near: 0.1, far: 300 }}
     >
       <WebGLContextGuard />
+      <WorldLabels warningCell={warningCell} warning={warning} bonus={bonus} ring={room.pulseRing} cellSize={cellSize} />
       {target && <CoreBearing marker={marker} food={target} cellSize={cellSize} />}
       <color attach="background" args={['#080e1b']} />
-      <DynamicFog near={Math.max(32, span * 2.4)} far={Math.max(90, span * 4)} />
+      {/* The overhead camera retreats much farther on portrait screens. */}
+      {viewMode !== 'top' && <DynamicFog near={Math.max(32, span * 2.4)} far={Math.max(90, span * 4)} />}
       <CameraController
         width={width}
         height={height}
         cellSize={cellSize}
         viewMode={viewMode}
         cameraMode={cameraMode}
+        preparing={idle}
         focusPoint={point}
         visibleSpan={span * cellSize}
         allowOrbitControls={allowOrbitControls}
@@ -243,7 +250,7 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
           />
         </>
       )}
-      <Deck width={width} height={height} cellSize={cellSize} />
+      <Deck streak={streak} width={width} height={height} cellSize={cellSize} />
       {!!room.obstacles?.length && (
         <ArenaBarriers obstacles={room.obstacles} alert={hazard} cellSize={cellSize} low={low} />
       )}
@@ -257,6 +264,10 @@ export const ThreeJSGameBoard: React.FC<ThreeJSGameBoardProps> = ({
         <React.Fragment key={s.id}>
           <ThreeJSSnake
             snake={s}
+            highlight={s.id === focusSnakeId && room.id !== 'single-player-room'}
+            shieldBroken={(s === focus && shieldSaved) || (s.alive && !!s.obstacle_hit)}
+            streak={streak}
+            particles={particles}
             cellSize={cellSize}
             showLight={!low && s === focus}
             tickIntervalMs={

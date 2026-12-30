@@ -17,7 +17,7 @@ interface GameStateStore {
   setConnected: (connected: boolean) => void;
   setError: (error: string | null) => void;
   moveSnake: (direction: Direction) => void;
-  startGame: () => void;
+  startGame: (withCountdown?: boolean) => void;
   pauseGame: () => void;
   resumeGame: () => void;
   restartGame: () => void;
@@ -51,10 +51,11 @@ export const useGameStore = create<GameStateStore>((set, get) => ({
     }
   },
 
-  startGame: () => {
+  startGame: (withCountdown = false) => {
     const { connected } = get();
     if (connected) {
-      gameAPI.sendMessage('START_GAME');
+      if (withCountdown) gameAPI.sendMessage('START_GAME', 'COUNTDOWN');
+      else gameAPI.sendMessage('START_GAME');
     }
   },
 

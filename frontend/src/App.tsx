@@ -7,6 +7,7 @@ import { chooseLivery, getLivery, liveries } from './utils/livery';
 import { Icon, IconButton, Mark } from './components/Common/Arcade';
 import { SettingsPanel } from './components/Common/SettingsPanel';
 import { AchievementsPanel } from './components/Common/AchievementsPanel';
+import { Hangar } from './components/Game/Hangar';
 import './arcade.css';
 import './arena.css';
 
@@ -54,7 +55,41 @@ function Title() {
 function Garage({ login = false }: { login?: boolean }) {
   const navigate = useNavigate();
   const [finish, setFinish] = useState(getLivery);
-  const index = liveries.indexOf(finish);
+  const [preview, setPreview] = useState<number | null>(null);
+  const [closeUp, setCloseUp] = useState(false);
+  const [launch, setLaunch] = useState<'classic' | 'relay' | null>(null);
+  useEffect(() => {
+    if (!launch || login) return;
+    const enter = () => navigate('/single-player?mode=' + launch);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      enter();
+      return;
+    }
+    // Let the showroom approach the head before mounting the arena.
+    const timer = window.setTimeout(enter, 220);
+    return () => window.clearTimeout(timer);
+  }, [launch, login, navigate]);
+  const workshop = preview !== null && !login;
+  const index = workshop ? preview : liveries.indexOf(finish);
+  const current = liveries[index];
+  const workshopButton = useRef<HTMLButtonElement>(null);
+  const workshopBack = useRef<HTMLButtonElement>(null);
+  const closeWorkshop = () => {
+    setPreview(null);
+    setCloseUp(false);
+    requestAnimationFrame(() => workshopButton.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (!workshop) return;
+    workshopBack.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      const { settingsPanelOpen, achievementsPanelOpen } = useSettingsStore.getState();
+      if (settingsPanelOpen || achievementsPanelOpen) return;
+      if (e.key === 'Escape') closeWorkshop();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [workshop]);
   const {
     achievements,
     achievementState,
@@ -74,23 +109,30 @@ function Garage({ login = false }: { login?: boolean }) {
     }
   });
   return (
-    <main className="garage" style={{ '--hot': finish.accent } as CSSProperties}>
-      <div className="horizon" />
-      <div className="stage" aria-hidden>
+    <main
+      className="garage"
+      data-view={login ? 'login' : workshop ? 'workshop' : 'lobby'}
+      aria-busy={launch !== null}
+      style={{ '--hot': current.accent } as CSSProperties}
+    >
+      <Hangar />
+      <div className="stage" data-close-up={workshop && closeUp} aria-hidden>
         <div className="aureole">
           <span />
         </div>
+        <div className="launchpad" />
         <div className="model">
           <Suspense fallback={<span className="model-loading" />}>
-            <Showroom {...finish} />
+            <Showroom {...current} closeUp={!!launch || (workshop && closeUp)} />
           </Suspense>
         </div>
+        <div className="paint-scan" key={current.name} />
       </div>
       <header className="garage-top">
         <div className="brand">
           <Mark />
           <i />
-          {login ? '多人模式' : '游戏大厅'}
+          {login ? '多人模式' : workshop ? '机甲工坊' : '游戏大厅'}
         </div>
         <div className="toolbar">
           <IconButton
@@ -108,19 +150,63 @@ function Garage({ login = false }: { login?: boolean }) {
       <div className="menu">
         {login ? (
           <Login />
+        ) : workshop ? (
+          <div className="workshop">
+            <button className="garage-back" ref={workshopBack} onClick={closeWorkshop}>
+              <Icon name="back" size={18} /> 返回大厅
+            </button>
+            <h1>机甲工坊</h1>
+            <p>单机涂装 · 联机时使用队伍颜色</p>
+            <div className="paints" role="group" aria-label="预览涂装">
+              {liveries.map((livery, i) => (
+                <button
+                  key={livery.name}
+                  aria-pressed={i === index}
+                  onClick={() => setPreview(i)}
+                  style={{ '--paint': livery.paint, '--glow': livery.accent } as CSSProperties}
+                >
+                  <span />
+                  {livery.name}
+                  {livery === finish && <small>已装备</small>}
+                </button>
+              ))}
+            </div>
+            <button
+              className="mode primary"
+              onClick={() => {
+                setFinish(chooseLivery(index));
+                closeWorkshop();
+              }}
+            >
+              装备涂装 <Icon name="arrow" />
+            </button>
+          </div>
         ) : (
           <>
             <Title />
             <p className="tagline">赛博机甲 · 全息三视角贪吃蛇</p>
             <div className="modes">
-              <button className="mode primary" onClick={() => navigate('/single-player')}>
+              <button
+                className="mode primary"
+                aria-label="快速开战 · 单机模式 · 经典生存"
+                onClick={() => setLaunch('classic')}
+              >
                 <Icon name="solo" size={26} />
-                单机模式 <small>SOLO</small>
+                快速开战 <small>经典生存</small>
                 <Icon name="arrow" size={23} />
               </button>
-              <button className="mode" onClick={() => navigate('/multiplayer')}>
+              <button className="mode relay-entry" onClick={() => setLaunch('relay')}>
+                <Icon name="radar" size={26} />
+                极限挑战 <small>脉冲接力</small>
+                <Icon name="arrow" size={23} />
+              </button>
+              <button
+                className="mode online-entry"
+                aria-label="多人竞技 · 多人模式"
+                onClick={() => navigate('/multiplayer')}
+              >
                 <Icon name="people" size={26} />
-                多人模式 <small>MULTIPLAYER</small>
+                多人竞技 <small>2–4 人</small>
                 <Icon name="arrow" size={23} />
               </button>
             </div>
@@ -137,28 +223,34 @@ function Garage({ login = false }: { login?: boolean }) {
             {achievements.filter((a) => a.unlocked).length} / {achievements.length}
           </strong>
         </div>
-        <div className="swatches">
-          <IconButton
-            label="上一款涂装"
-            icon="prev"
-            onClick={() => setFinish(chooseLivery(index - 1))}
-          />
-          <div aria-live="polite">
-            <div className="finish-name">
-              单机涂装 <b>{finish.name}</b>
-            </div>
-            <div className="swatch-line">
-              {liveries.map((l, i) => (
-                <span key={l.name} className={index === i ? 'on' : ''} />
-              ))}
-            </div>
+        {workshop ? (
+          <button className="inspect" aria-pressed={closeUp} onClick={() => setCloseUp(!closeUp)}>
+            <Icon name="expand" size={17} />
+            {closeUp ? '全身预览' : '头甲特写'}
+          </button>
+        ) : !login && (
+          <div className="swatches">
+            <IconButton
+              label="上一款涂装"
+              icon="prev"
+              onClick={() => setFinish(chooseLivery(index - 1))}
+            />
+            <button className="finish-name" ref={workshopButton} onClick={() => setPreview(index)}>
+              <span className="swatch-line" aria-hidden>
+                {liveries.map((l, i) => (
+                  <span key={l.name} className={index === i ? 'on' : ''} />
+                ))}
+              </span>
+              机甲工坊
+              <b aria-live="polite">{finish.name}</b>
+            </button>
+            <IconButton
+              label="下一款涂装"
+              icon="next"
+              onClick={() => setFinish(chooseLivery(index + 1))}
+            />
           </div>
-          <IconButton
-            label="下一款涂装"
-            icon="next"
-            onClick={() => setFinish(chooseLivery(index + 1))}
-          />
-        </div>
+        )}
       </footer>
       <SettingsPanel />
       <AchievementsPanel />
